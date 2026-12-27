@@ -1,0 +1,71 @@
+"""Cached projection against 32 passages. Include input and output conversions."""
+
+import math
+import os
+import statistics
+import time
+
+import numpy as np
+from evidroute import Evidence
+
+
+def measure(fn, n=100):
+    for _ in range(5):
+        fn()
+    samples = []
+    for _ in range(n):
+        t = time.perf_counter_ns()
+        fn()
+        samples.append((time.perf_counter_ns() - t) / 1e3)
+    return [
+        round(statistics.median(samples), 3),
+        round(sorted(samples)[math.ceil(0.99 * n) - 1], 3),
+    ]
+
+
+def batch():
+    rng = np.random.default_rng(123)
+    rows = rng.normal(size=(32, 768))
+    queries = rng.normal(size=(1024, 768))
+    space = Evidence(rows)
+    docs = rows / np.linalg.norm(rows, axis=1, keepdims=True)
+    basis = np.linalg.qr(docs.T, mode="reduced")[0]
+
+    def vectorized():
+        x = queries / np.linalg.norm(queries, axis=1, keepdims=True)
+        residual = np.linalg.norm(x - (x @ basis) @ basis.T, axis=1)
+        cos = x @ docs.T
+        best = cos.argmax(axis=1)
+        return list(
+            zip(
+                residual.tolist(),
+                cos[np.arange(len(x)), best].tolist(),
+                best.tolist(),
+                strict=True,
+            )
+        )
+
+    def scalar():
+        out = []
+        for row in queries:
+            x = row / np.linalg.norm(row)
+            cos = docs @ x
+            k = int(cos.argmax())
+            out.append((float(np.linalg.norm(x - basis @ (basis.T @ x))), float(cos[k]), k))
+        return out
+
+    def rust():
+        return space.score_batch(queries)
+
+    for ref in (scalar(), vectorized()):
+        np.testing.assert_allclose(rust(), ref, rtol=0, atol=1e-10)
+    return dict(
+        rayon_threads=os.getenv("RAYON_NUM_THREADS", "auto"),
+        numpy_loop=measure(scalar),
+        numpy_batch=measure(vectorized),
+        rust=measure(rust),
+    )
+
+
+if __name__ == "__main__":
+    print(batch())

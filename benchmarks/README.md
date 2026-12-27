@@ -1,5 +1,37 @@
 # Reproducing the measurements
 
+## Public evaluation
+
+[Report](RESULTS.md) · [Machine-readable totals](results.json) · [Dataset preparation](eval_public.py) · [Metrics](run_benchmarks.py)
+
+Run `python benchmarks/run_benchmarks.py` for a deterministic synthetic sanity check with NumPy. It does not access the network or overwrite the public report. For the full run use CPython 3.12 with the release wheel, the pinned model packages from the Vietnamese study below and `pyarrow==27.0.0`. Download the [HotpotQA distractor validation split](https://huggingface.co/datasets/hotpotqa/hotpot_qa) and both models separately. Respect the original dataset and model licenses.
+
+```sh
+mkdir -p .cache
+curl -fL https://huggingface.co/datasets/hotpotqa/hotpot_qa/resolve/1908d6afbbead072334abe2965f91bd2709910ab/distractor/validation-00000-of-00001.parquet -o .cache/hotpot.parquet
+python - <<'PY'
+from huggingface_hub import snapshot_download
+for name,rev in [
+    ("intfloat/multilingual-e5-base","d128750597153bb5987e10b1c3493a34e5a4502a"),
+    ("BAAI/bge-reranker-v2-m3","953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e"),
+]:
+    snapshot_download(name,revision=rev,allow_patterns=["config.json","model.safetensors","tokenizer*.json","special_tokens_map.json","sentencepiece.bpe.model"])
+PY
+export RAYON_NUM_THREADS=8 VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+HF_HUB_OFFLINE=1 python benchmarks/run_benchmarks.py --hotpot .cache/hotpot.parquet --device mps --write
+```
+
+Use `--device cpu` or `--device cuda` on other hosts. Check the reported environment before comparing latency. A missing, modified or incomplete dataset fails the public run. Only aggregates belong in Git.
+
+**Design.** Sort validation questions by SHA-256 of the question ID. Require exactly two gold titles and at least five distractors. Order titles by the digest of the question ID concatenated with title. Skip examples reusing a selected title. Use 80 unsupported calibration examples and the next 120 questions for evaluation. A positive pool has both annotated articles and three distractors. Its paired negative contains five distractors. Shuffle each pool deterministically. This measures selection conditional on the pool. It does not evaluate end-to-end retrieval, generated answers or open-world knowledge. The absence of a labeled title is a proxy for missing support.
+
+**Policies.** Encode the question and title plus passage once with multilingual E5, prefixing query and passage, truncating at 256 tokens, masked mean pooling and L2 normalization. The unfiltered baseline returns all five in cosine order. EvidRoute fits a basis on each pool and returns two cosine leaders only after passing the query-level guard. The decision covers the pool and cannot certify each citation. BGE-reranker-v2-m3 scores five pairs at once, truncated to 256 tokens. Report its two highest logits both unconditionally and with an upper-tail conformal gate on the largest logit using the same negatives. Ties favor abstention.
+
+**Metrics.** Abstention is the fraction of negative pools returning nothing. Micro precision divides selected gold titles by all titles sent, including false citations on negatives. Recall divides selected gold titles by 240 required titles. Context savings compare all forwarded tokens to all five documents across all 240 pools, counting refusals as zero. Count full unprefixed text with E5 and no special tokens. A high rejection rate can inflate savings. Check supported coverage alongside these metrics. No provider billing is inferred.
+
+**Timing.** Use a monotonic nanosecond clock and nearest-rank p50/p99 for 240 measured decisions. Exclude model loading, embedding, calibration, token counting and generation. BGE includes pair tokenization, forward pass, host synchronization and ranking after warm-up. Rust includes the Python boundary, fitting, guard and conditional ranking. The batch test is separate. Both the vectorized and per-row NumPy implementations use cached orthogonal bases and check agreement with Rust at absolute tolerance 1e-10. Execution times depend on machine load and hardware.
+
+
 ## Vietnamese passage retrieval
 
 [Aggregate results](replay.json) · [Embedding preparation](embed.py) · [Scoring script](replay.py)

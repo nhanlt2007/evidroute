@@ -1,12 +1,14 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::panic, clippy::expect_used)]
+pub mod conformal;
 pub mod context;
 pub mod geometry;
 pub mod monitor;
 pub mod routing;
 #[cfg(feature = "pyo3")]
 mod bindings {
-    use super::{geometry, monitor, routing};
+    use super::{conformal, geometry, monitor, routing};
+    use rayon::prelude::*;
 
     use geometry::Space;
     use monitor::{Config, Monitor};
@@ -73,6 +75,26 @@ mod bindings {
                 return Err(PyValueError::new_err("wrong query buffer length"));
             }
             self.score(decode(data, width)?)
+        }
+        fn score_batch(
+            &self,
+            py: Python<'_>,
+            data: &[u8],
+            width: usize,
+        ) -> PyResult<Vec<(f64, f64, usize)>> {
+            if !matches!(width, 4 | 8) || data.is_empty() || data.len() > 64 * 1024 * 1024 {
+                return Err(PyValueError::new_err("invalid batch size or type"));
+            }
+            let stride = self.0.dimension() * width;
+            if !data.len().is_multiple_of(stride) || data.len() / stride > 65536 {
+                return Err(PyValueError::new_err("invalid row count"));
+            }
+            py.detach(|| {
+                data.par_chunks_exact(stride)
+                    .with_min_len(32)
+                    .map(|row| self.score(decode(row, width)?))
+                    .collect()
+            })
         }
         #[getter]
         fn rank(&self) -> usize {
@@ -167,11 +189,32 @@ mod bindings {
     ) -> PyResult<(Vec<usize>, u64)> {
         super::context::select(&scores, &lengths, gap, budget).map_err(PyValueError::new_err)
     }
+    #[pyclass(frozen, module = "evidroute._native")]
+    struct NullGuard(conformal::Calibration);
+
+    #[pymethods]
+    impl NullGuard {
+        #[new]
+        fn new(rows: Vec<(f64, f64)>, alpha: f64) -> PyResult<Self> {
+            conformal::Calibration::fit(&rows, alpha)
+                .map(Self)
+                .map_err(PyValueError::new_err)
+        }
+        #[getter]
+        fn energy_floor(&self) -> f64 {
+            self.0.energy_floor
+        }
+        fn decide(&self, r: f64, c: f64) -> PyResult<(bool, f64, f64)> {
+            let (state, p, e) = self.0.decide(r, c).map_err(PyValueError::new_err)?;
+            Ok((state == conformal::Verdict::Supported, p, e))
+        }
+    }
     #[pymodule]
     fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add_function(wrap_pyfunction!(prune, m)?)?;
         m.add_class::<Subspace>()?;
         m.add_class::<Tracker>()?;
+        m.add_class::<NullGuard>()?;
         m.add_function(wrap_pyfunction!(allocate, m)?)?;
         Ok(())
     }

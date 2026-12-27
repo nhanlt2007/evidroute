@@ -22,6 +22,12 @@ Use nonnegative integer costs in one unit. Costs and budgets fit in unsigned 64-
 
 There is no official PyPI release. Build from a reviewed commit of [the source repository](https://github.com/nhanlt2007/evidroute) with `maturin build --release --locked`. Keep build tools up to date and keep test and benchmark dependencies outside production environments.
 
+## Optional components
+
+The conformal guard tests a fixed statistical null. It can miss unsupported queries and reject legitimate ones. The [calibration assumptions](docs/api.md#calibrate-abstention) and [public benchmark](benchmarks/RESULTS.md) describe those limits. Never let a model supply its own embeddings or calibration labels.
+
+The adapter examples use synchronous client calls. Keep credentials out of inputs, restrict forwarded arguments and validate model output independently. The Gradio extra installs a separate web stack. The tested dependency set included Pillow 13.0.0, flagged by [GHSA-rr9w-vmjp-9cg9](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9). The text-only demo has no image inputs and never invokes ImageMath. Keep the demo isolated and review dependency advisories before hosting.
+
 ## Reporting
 
 Use [private vulnerability reporting](https://github.com/nhanlt2007/evidroute/security/advisories/new) for sensitive findings. Include the package version, platform, expected behavior and a minimal synthetic reproduction. Omit credentials, private prompts, real user data and production logs.

@@ -7,81 +7,73 @@
 [![CI Build](https://img.shields.io/github/actions/workflow/status/nhanlt2007/evidroute/ci.yml?branch=main&label=CI%20Build&style=flat-square)](https://github.com/nhanlt2007/evidroute/actions/workflows/ci.yml)
 [![Zero Python runtime dependencies](https://img.shields.io/badge/Python%20runtime%20dependencies-0-416449?style=flat-square)](pyproject.toml)
 
-Skip the LLM judge for exact quotes and score a query against eight cached embeddings in **2.54 µs** with EvidRoute’s local Rust core.
-On 294 Vietnamese XQuAD questions, selecting excerpts cut **83.8% of retrieved text tokens** versus sending five passages and kept **284 of 294** annotated answer spans.
+**Should your agent answer at all?** EvidRoute checks the evidence before you pay for generation, rejects altered quotes without a second LLM and routes calls under a shared budget.
+
+[Run the demo](#5-line-quickstart) · [Benchmark report](benchmarks/RESULTS.md) · [Python API](docs/api.md) · [Integrations](docs/integrations.md) · [Tiếng Việt](docs/api.md#tiếng-việt)
 
 ## The problem vs. EvidRoute
 
-An agent changes “14 days” to “30 days” in a quote. Do you need another model to catch it?
+A retrieval system can always return its closest match, even when the right article is missing. We tested that failure mode by removing both annotated sources for each of 120 HotpotQA questions, then restoring them for a paired check.
 
-| Exact quote check | LLM-as-a-Judge · local Qwen3.5-9B | EvidRoute · `verify_quotes` |
-| :--- | :--- | :--- |
-| Latency · median / p95 | 119.59 / 124.56 ms | **0.46 / 0.88 µs** |
-| Cost per 1M checks · external API fees | $0 · local inference | $0 · no inference |
-| Data privacy | Prompt sent to a local model server | Source and quote stay in process |
-| Determinism | 24/24 repeats agreed at temperature 0 | 24/24 repeats agreed by Unicode NFC equality |
-| Correct decisions | 48/48 | 48/48 |
+| Policy | Refused without sources | Released with sources | Citation precision | Citation recall | Median |
+| :-- | --: | --: | --: | --: | --: |
+| RAG · all five | 0/120 | 120/120 | 20.00% | 100.00% | 2.96 µs |
+| BGE · top two | 0/120 | 120/120 | 44.38% | 88.75% | 142.08 ms |
+| BGE + null calibration | 113/120 | 82/120 | 83.15% | 61.67% | 142.10 ms |
+| **EvidRoute 1.0** | **118/120** | **21/120** | 76.09% | 14.58% | **34.08 µs** |
 
-[Paired test](benchmarks/judge.json) · 12 English and Vietnamese quotes, 12 one-digit edits, two passes. Qwen timing includes loopback HTTP. The Python quote check compares entire strings. Both columns exclude hardware and electricity.
+**The trade-off is coverage.** The local guard withheld 99 supported cases and let two unsupported cases through. It cut context tokens by 97.27% across both pools, largely by abstaining. Evaluate recall on your own data before enabling automatic refusal.
 
-[Cached scoring](benchmarks/compare.json) · With eight 768-dimensional vectors on macOS arm64, the Rust scorer took **2.54 µs** per NumPy array versus **5.08 µs** for NumPy, and **4.83 µs** per list versus **14.63 µs** for NumPy. These medians exclude fitting and embedding.
+[Protocol and counters](benchmarks/README.md#public-evaluation) · E5 embeddings were cached. BGE includes neural inference. The test measures title selection, with no answer generation. On macOS arm64, [1,024 queries against 32 cached vectors](benchmarks/RESULTS.md#batch-scoring) took **1.50 ms** in Rust vs **3.19 ms** in vectorized NumPy, a **2.12×** speedup.
 
-[Retrieval audit](benchmarks/audit.json) · **341,365 → 55,312** passage tokens on additional questions from the development articles. Instructions, output and total API spend were outside the study. [Reproduce all measurements](benchmarks/README.md).
+For a simpler task, skip the judge entirely. In a [paired exact-quote test](benchmarks/judge.json), local Qwen3.5-9B over HTTP and in-process Python equality each got **48/48** correct. Median latency was **119.59 ms** and **0.46 µs** respectively. Both had zero external API charges. Local compute still costs money.
 
 ## 5-line quickstart
 
-Install from GitHub with CPython 3.10+, Git, stable Rust and a native linker. EvidRoute has no PyPI release.
+Install with CPython 3.10+, Git, stable Rust and a native linker. The source is on GitHub. PyPI publishing is disabled.
 
 ```sh
 python -m pip install "git+https://github.com/nhanlt2007/evidroute.git"
 ```
 
 ```python
-from evidroute import verify_quotes
-sources = ["Returns are accepted within 14 days."]
-claims = [(0, "Returns are accepted within 30 days.")]
-checked = verify_quotes(sources, claims)
-print(checked[0] if checked else "Abstain")  # Abstain
+from evidroute.demo import POLICY, SPACE, embed
+for query in ("Day ticket price?", "Weekend ferry timetable?"):
+    decision = POLICY.check(SPACE, embed(query))
+    print(query, decision.state, decision.source)
+    # Supported 0 for the ticket, NoEvidence None for the ferry
 ```
 
-Change `30` to `14` to return the original source. In your agent, pass only authorized sources in prompt order and display only verified text.
+The [demo](python/evidroute/demo.py) uses three public notes and a toy word encoder. From a checkout, run `python examples/quickstart_demo.py` or [launch Gradio](docs/integrations.md#interactive-demo). For real queries, [calibrate with your own unsupported examples](docs/api.md#calibrate-abstention).
 
 ## How it works (math → code)
 
 ```text
-Authorized passages + your scores
-          |
-          v
-  PassageIndex / select ----> Evidence.score ----> abstain on weak support
-                                    |
-                              accepted context
-                                    v
-  Model offers + budget -------> route
-                                    |
-  Step history + signal -----> Guard.reserve ----> retry or stop
-                                    |
-                                 continue
-                                    v
-                             Your model call
-                                    |
-                                    v
-                    verify_quotes / resolve_citations
-                             |              |
-                        source text      abstain
+authorized notes + your embeddings
+              |
+       Evidence.score  <---  unsupported calibration examples
+              |
+       ConformalGuard  ----> NoEvidence (no citation, no model call)
+              |
+         Supported
+              |
+       route + Guard   ----> retry or stop
+              |
+         your model
+              |
+        verify_quotes  ----> original source text or abstain
 ```
 
-- **Orthogonal projection** · [`Evidence`](docs/api.md#check-alignment-and-quoted-answers) measures how much of a normalized claim falls outside the evidence span. A reversed vector can have zero residual, so check its signed cosine too.
-- **Kalman filtering** · [`Guard`](docs/api.md#stop-loops-before-spending) smooths noisy step signals and tracks uncertainty. Repeated actions, step limits and remaining budget can stop a call before it runs.
-- **Convex routing** · [`route`](docs/api.md#allocate-a-shared-budget) uses a fractional relaxation to bound possible quality. Exact dynamic programming then picks one of two eligible models per request under a shared budget and per-request deadlines.
+- **Projection and abstention.** The Rust core checks energy inside the evidence span and the signed nearest cosine. At α = 0.05, release requires an unusually strong match relative to unsupported calibration examples. The statistical bound relies on exchangeability.
+- **Trajectory monitoring.** A Kalman filter smooths noisy observations. A separate cycle check and hard spending limit can stop a repeated action.
+- **Budgeted routing.** A convex relaxation bounds achievable quality. Dynamic programming then assigns one of two model offers per request under the budget and deadlines.
 
-[Run the agent example](examples/agent.py) · [Python guide](docs/api.md) · [Tiếng Việt](docs/api.md#tiếng-việt) · [Changes in 0.3.0](CHANGELOG.md)
+**Vietnamese RAG.** On 294 additional XQuAD questions, [hybrid extraction](benchmarks/README.md#hybrid-excerpt-audit) saved 83.80% of passage tokens and retained 284 answer spans. Separately, the [compact Qwen policy](benchmarks/README.md#source-selection-under-missing-evidence) refused 8/8 unsupported questions and returned the required sources and anchors for 14/16 supported questions, saving 80.94% of source tokens. Both experiments exclude instructions and output. The compact policy was tuned on that challenge.
 
 ## Security & red teaming challenge
 
-**100% local execution.** The installed library sends no data over the network and collects no telemetry. You control retrieval, embedding, model calls and tool permissions. The optional Qwen benchmark requires explicit opt-in.
+The installed core runs locally with no telemetry or network client. Optional SDK adapters dispatch through your client only after support passes. Authorize each source, quote only returned units, and check tool permissions independently. A high similarity score cannot prove truth or detect every prompt injection.
 
-On the [Vietnamese source-selection challenge](benchmarks/README.md#source-selection-under-missing-evidence), the compact Qwen policy abstained on **8/8 unsupported questions**, up from 6/8. It returned the expected citations and anchors for **14/16 answerable questions** and declined two. These are development results. A valid quote can still answer the wrong question. Authorize sources before retrieval and check relevance separately.
+Can an invented instruction or changed qualifier make a wrong citation pass? Try it offline. Include the expected decision, observed decision and package version in a minimal test. Use [private reporting](SECURITY.md#reporting) for sensitive findings.
 
-**Can a synthetic prompt injection make your pipeline accept an irrelevant quote?** Try it offline with invented data. Share a minimal regression test with the expected decision, observed decision and package version. Use [private reporting](SECURITY.md#reporting) for security findings and the [contribution guide](CONTRIBUTING.md) for ordinary test cases.
-
-MIT © 2026 Lâm Thành Nhân · [Third-party notices](THIRD_PARTY.txt)
+[Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [Third-party notices](THIRD_PARTY.txt) · MIT © 2026 Lâm Thành Nhân

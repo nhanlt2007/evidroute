@@ -1,0 +1,77 @@
+{
+  "environment": {
+    "python": "3.12.14",
+    "system": "Darwin",
+    "arch": "arm64",
+    "device": "mps",
+    "packages": {
+      "evidroute": "1.0.0",
+      "torch": "2.16.0",
+      "transformers": "5.27.1",
+      "numpy": "2.5.5",
+      "pyarrow": "27.0.0",
+      "tokenizers": "0.23.3"
+    }
+  },
+  "rows": {
+    "RAG \u00b7 all five": {
+      "rejected": 0,
+      "answerable_released": 120,
+      "hits": 240,
+      "cited": 1200,
+      "required": 240,
+      "used": 159620,
+      "total": 159620,
+      "p50": 2.958,
+      "p99": 11.0
+    },
+    "EvidRoute": {
+      "rejected": 118,
+      "answerable_released": 21,
+      "hits": 35,
+      "cited": 46,
+      "required": 240,
+      "used": 4362,
+      "total": 159620,
+      "p50": 34.083,
+      "p99": 48.333
+    },
+    "BGE \u00b7 top two": {
+      "rejected": 0,
+      "answerable_released": 120,
+      "hits": 213,
+      "cited": 480,
+      "required": 240,
+      "used": 60552,
+      "total": 159620,
+      "p50": 142078.042,
+      "p99": 167616.292
+    },
+    "BGE + null calibration": {
+      "rejected": 113,
+      "answerable_released": 82,
+      "hits": 148,
+      "cited": 178,
+      "required": 240,
+      "used": 19225,
+      "total": 159620,
+      "p50": 142103.125,
+      "p99": 167641.167
+    }
+  },
+  "batch": {
+    "rayon_threads": "8",
+    "numpy_loop": [
+      6828.666,
+      7682.583
+    ],
+    "numpy_batch": [
+      3187.604,
+      3880.625
+    ],
+    "rust": [
+      1504.251,
+      1996.25
+    ]
+  }
+}

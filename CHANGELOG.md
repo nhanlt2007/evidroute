@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.0
+
+- Add an opt-in Rust split conformal guard, an energy floor, explicit NoEvidence decisions and ordered SIMD/Rayon batch scoring. Existing single-vector calls still return alignment scores without gating.
+- Publish a [paired HotpotQA study](benchmarks/RESULTS.md) and separate deterministic offline evaluation. The conservative guard trades recall for rejection of missing evidence.
+- Add optional sync adapters for OpenAI Responses, LangChain and LlamaIndex, plus CLI and Gradio demos.
+- Add a compact Vietnamese note selector and Qwen citation prompt. The 24-case development challenge produced eight correct abstentions and two false refusals.
+- Retain the 0.3 cutoff and index binding. Refit calibration after changing encoder, corpus or retrieval policy.
+
 ## 0.3.0
 
 ### Migration from 0.2

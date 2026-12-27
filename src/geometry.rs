@@ -1,5 +1,6 @@
 //! Relative projection residual in a learned evidence span, plus a signed nearest-neighbor check.
 use nalgebra::{linalg::SVD, DMatrix};
+use rayon::prelude::*;
 use wide::f64x4;
 
 type Result<T> = std::result::Result<T, &'static str>;
@@ -132,6 +133,17 @@ impl Space {
     pub fn rank(&self) -> usize {
         self.basis.len()
     }
+    /// Score independent queries in parallel. A malformed row rejects the batch.
+    pub fn score_batch(&self, rows: Vec<Vec<f64>>) -> Result<Vec<Score>> {
+        if rows.is_empty() || rows.len() > 65536 || rows.len() * self.dimension() > 8 * 1024 * 1024
+        {
+            return Err("invalid batch size");
+        }
+        rows.into_par_iter()
+            .with_min_len(32)
+            .map(|x| self.score(x))
+            .collect()
+    }
     pub fn score(&self, vector: Vec<f64>) -> Result<Score> {
         let x = unit(vector, self.docs[0].len())?;
         let (mut cosine, mut nearest) = (f64::NEG_INFINITY, 0);
@@ -142,16 +154,23 @@ impl Space {
                 nearest = i;
             }
         }
-        // Direct subtraction avoids cancellation in sqrt(1 - ||U^T x||²) near zero.
-        let mut err = x.clone();
-        for b in &self.basis {
-            let w = dot(b, &x);
-            for (r, y) in err.iter_mut().zip(b) {
-                *r -= w * y;
+        // Pythagoras avoids a second matrix pass. Near the span, subtract
+        // directly because 1 - ||U^T x||² suffers catastrophic cancellation.
+        let energy: f64 = self.basis.iter().map(|b| dot(b, &x).powi(2)).sum();
+        let residual = if energy < 1.0 - 1e-6 {
+            (1.0 - energy).sqrt()
+        } else {
+            let mut err = x.clone();
+            for b in &self.basis {
+                let w = dot(b, &x);
+                for (r, y) in err.iter_mut().zip(b) {
+                    *r -= w * y;
+                }
             }
-        }
+            dot(&err, &err).sqrt().min(1.)
+        };
         Ok(Score {
-            residual: dot(&err, &err).sqrt().min(1.),
+            residual,
             cosine: cosine.clamp(-1., 1.),
             nearest,
         })
@@ -161,6 +180,14 @@ impl Space {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ordered_batch() -> Result<()> {
+        let space = Space::fit(vec![vec![1., 0.], vec![0., 1.]], 2, 1e-6)?;
+        let rows = space.score_batch(vec![vec![0., 1.], vec![1., 0.]])?;
+        assert_eq!(rows.iter().map(|s| s.nearest).collect::<Vec<_>>(), [1, 0]);
+        assert!(space.score_batch(vec![vec![0., 0.]]).is_err());
+        Ok(())
+    }
     #[test]
     fn simd_and_scalar_agree_with_tails() {
         for n in [1, 2, 3, 4, 7, 16, 127, 769, 8192] {

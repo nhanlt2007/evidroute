@@ -1,0 +1,198 @@
+"""Offline by default. Pass --hotpot to run real E5 and BGE locally."""
+
+import argparse
+import json
+import math
+import platform
+import time
+from importlib.metadata import version
+from pathlib import Path
+
+import numpy as np
+from batch import batch
+from eval_public import CAL, TEST, public
+from evidroute import ConformalGuard, Evidence
+
+HERE = Path(__file__).resolve().parent
+
+
+def offline():
+    """Seeded geometry fixture for CI. No fake neural or public-dataset scores."""
+    rng = np.random.default_rng(71)
+    out = []
+    for i in range(CAL + TEST):
+        q = rng.normal(size=64)
+        q /= np.linalg.norm(q)
+        for positive in [False] if i < CAL else [False, True]:
+            docs = rng.normal(size=(5, 64))
+            docs /= np.linalg.norm(docs, axis=1, keepdims=True)
+            gold = set()
+            if positive:
+                gold = set(rng.choice(5, 2, replace=False).tolist())
+                for j in gold:
+                    docs[j] += q
+                    docs[j] /= np.linalg.norm(docs[j])
+            out.append((q, docs, rng.integers(10, 100, size=5), gold, None, None))
+    return out
+
+
+def select(query, docs, guard):
+    space = Evidence(docs)
+    if guard.check(space, query).abstain:
+        return []
+    return np.argsort(-(docs @ query), kind="stable")[:2].tolist()
+
+
+def evaluate(cases):
+    if len(cases) != CAL + 2 * TEST or any(c[3] for c in cases[:CAL]):
+        raise ValueError("invalid calibration split")
+    if sum(bool(c[3]) for c in cases[CAL:]) != TEST:
+        raise ValueError("expected paired evaluation")
+    null = [Evidence(d).score(q) for q, d, *_ in cases[:CAL]]
+    guard = ConformalGuard(null)
+    neural = cases[0][4] is not None
+    if neural:
+        scores = [max(c[4]) for c in cases[:CAL]]
+    results = {}
+
+    def record(name, indices, elapsed, gold, lengths):
+        if len(indices) != len(set(indices)) or any(i < 0 or i >= 5 for i in indices):
+            raise ValueError("invalid prediction")
+        row = results.setdefault(
+            name,
+            dict(
+                rejected=0,
+                answerable_released=0,
+                hits=0,
+                cited=0,
+                required=0,
+                used=0,
+                total=0,
+                times=[],
+            ),
+        )
+        row["times"].append(elapsed)
+        row["rejected"] += int(not gold and not indices)
+        row["answerable_released"] += int(bool(gold) and bool(indices))
+        row["hits"] += len(gold.intersection(indices))
+        row["cited"] += len(indices)
+        row["required"] += len(gold)
+        row["used"] += sum(int(lengths[k]) for k in indices)
+        row["total"] += int(lengths.sum())
+
+    for q, d, lengths, gold, logits, cost in cases[CAL:]:
+        start = time.perf_counter_ns()
+        base = np.argsort(-(d @ q), kind="stable").tolist()
+        record("RAG · all five", base, (time.perf_counter_ns() - start) / 1e3, gold, lengths)
+        start = time.perf_counter_ns()
+        predicted = select(q, d, guard)
+        record("EvidRoute", predicted, (time.perf_counter_ns() - start) / 1e3, gold, lengths)
+        if neural:
+            start = time.perf_counter_ns()
+            top = np.argsort(-logits, kind="stable")[:2].tolist()
+            ranked = (time.perf_counter_ns() - start) / 1e3
+            record("BGE · top two", top, cost + ranked, gold, lengths)
+            start = time.perf_counter_ns()
+            p = (1 + sum(s >= max(logits) for s in scores)) / (1 + CAL)
+            accepted = top if p <= 0.05 else []
+            record(
+                "BGE + null calibration",
+                accepted,
+                cost + ranked + (time.perf_counter_ns() - start) / 1e3,
+                gold,
+                lengths,
+            )
+    for row in results.values():
+        times = sorted(row.pop("times"))
+        row["p50"], row["p99"] = [
+            round(times[math.ceil(len(times) * f) - 1], 3) for f in (0.50, 0.99)
+        ]
+    return results
+
+
+def report(rows, speed, device):
+    live = "BGE · top two" in rows
+    title = (
+        "HotpotQA · distractor validation"
+        if live
+        else "Synthetic CI fixture · no neural inference"
+    )
+    out = [
+        f"# EvidRoute {version('evidroute')} · {title}",
+        "",
+        f"{CAL} unsupported calibration cases. {TEST} disjoint test questions, each evaluated with and without the two labeled sources. α = 0.05.",
+        "",
+        "| Policy | Abstain on unsupported | Answerable released | Citation precision | Citation recall | Context saved | P50 µs | P99 µs |",
+        "| :-- | --: | --: | --: | --: | --: | --: | --: |",
+    ]
+
+    def pct(n, d):
+        return f"{100 * n / d:.2f}%" if d else "n/a"
+
+    for name, r in rows.items():
+        out.append(
+            f"| {name} | {pct(r['rejected'], TEST)} | {r['answerable_released']}/{TEST} | {pct(r['hits'], r['cited'])} | {pct(r['hits'], r['required'])} | {pct(r['total'] - r['used'], r['total'])} | {r['p50']} | {r['p99']} |"
+        )
+    if live:
+        ratio = rows["BGE · top two"]["p50"] / rows["EvidRoute"]["p50"]
+        out += [
+            "",
+            f"BGE median time / EvidRoute median time = **{ratio:.2f}×**. E5 vectors are cached for all policies. BGE adds pair tokenization and cross-encoder inference on {device.upper()}. EvidRoute includes fitting the five-vector basis and applying the guard.",
+            "",
+            "This is a paired evidence-selection test. Gold titles define support. Removing them creates synthetic negatives that may contain alternative evidence. Every selected title counts as a citation, including on negatives. Abstentions reduce recall. Savings count E5 passage tokens across all cases, including rejected requests. No answer generation is measured.",
+            "",
+            "[Protocol](README.md#public-evaluation) · [Counts and environment](results.json)",
+        ]
+    else:
+        out += [
+            "",
+            "Random unit vectors and simulated lengths exercise the metric code. No public results are inferred from this fixture.",
+        ]
+    out += [
+        "",
+        "## Batch scoring",
+        "",
+        "1,024 float64 queries × 768 dimensions, 32 cached sources. Times cover a whole batch including Python conversion. Five warm-ups and 100 timed batches per implementation.",
+        "",
+        "| Implementation | P50 µs | P99 µs | P50 / Rust |",
+        "| :-- | --: | --: | --: |",
+    ]
+    for key in ("numpy_loop", "numpy_batch", "rust"):
+        p, t = speed[key]
+        out.append(f"| {key} | {p} | {t} | {p / speed['rust'][0]:.2f}× |")
+    return "\n".join(out) + "\n"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--hotpot", type=Path)
+    parser.add_argument("--device", choices=["cpu", "mps", "cuda"], default="cpu")
+    parser.add_argument("--write", action="store_true", help="Save a real public run only")
+    args = parser.parse_args()
+    if args.write and not args.hotpot:
+        parser.error("synthetic runs cannot replace public results")
+    cases = public(args.hotpot, args.device) if args.hotpot else offline()
+    rows = evaluate(cases)
+    speed = batch()
+    rendered = report(rows, speed, args.device)
+    print(rendered)
+    if args.write:
+        info = dict(
+            python=platform.python_version(),
+            system=platform.system(),
+            arch=platform.machine(),
+            device=args.device,
+            packages={
+                k: version(k)
+                for k in ("evidroute", "torch", "transformers", "numpy", "pyarrow", "tokenizers")
+            },
+        )
+        (HERE / "results.json").write_text(
+            json.dumps(dict(environment=info, rows=rows, batch=speed), indent=2) + "\n",
+            encoding="utf-8",
+        )
+        (HERE / "RESULTS.md").write_text(rendered, encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

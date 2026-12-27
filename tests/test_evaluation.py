@@ -1,0 +1,66 @@
+import importlib
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+
+@pytest.fixture
+def runner(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[1] / "benchmarks"))
+    return importlib.import_module("run_benchmarks")
+
+
+def test_perfect_separation_and_counts(runner):
+    cases = runner.offline()
+    for i, (q, d, _, gold, _, _) in enumerate(cases):
+        # Controlled vectors have a fixed nonzero gap between positives and nulls.
+        q[:] = 0
+        q[0] = 1
+        d[:] = np.eye(64)[1:6]
+        for j in gold:
+            d[j, 0] = 1
+            d[j] /= np.linalg.norm(d[j])
+        logits = np.array([float(k in gold) for k in range(5)])
+        cases[i] = (*cases[i][:4], logits, 100.0)
+    rows = runner.evaluate(cases)
+    base = rows["RAG · all five"]
+    assert (base["rejected"], base["cited"], base["hits"]) == (
+        0,
+        10 * runner.TEST,
+        2 * runner.TEST,
+    )
+    assert base["used"] == base["total"]
+    for key in ("EvidRoute", "BGE + null calibration"):
+        r = rows[key]
+        assert r["answerable_released"] == r["rejected"] == runner.TEST
+        assert r["hits"] == r["required"] == r["cited"] == 2 * runner.TEST
+        assert 0 < r["used"] < r["total"]
+
+
+def test_seeded_fallback_does_not_substitute_for_public_results(runner, monkeypatch):
+    rows = runner.evaluate(runner.offline())
+    assert set(rows) == {"RAG · all five", "EvidRoute"}
+    monkeypatch.setattr(sys, "argv", ["eval", "--write"])
+    with pytest.raises(SystemExit):
+        runner.main()
+    with pytest.raises(ValueError):
+        runner.evaluate(runner.offline()[1:])
+
+
+def test_public_report_is_reproducible_from_counts(runner):
+    import json
+
+    data = json.loads((runner.HERE / "results.json").read_text(encoding="utf-8"))
+    rows = data["rows"]
+    assert len(rows) == 4
+    for r in rows.values():
+        assert r["total"] == rows["RAG · all five"]["total"]
+        assert r["required"] == 2 * runner.TEST
+        assert 0 <= r["hits"] <= min(r["required"], r["cited"])
+        assert 0 <= r["used"] <= r["total"]
+        assert 0 <= r["rejected"] <= runner.TEST
+        assert 0 < r["p50"] <= r["p99"]
+    text = runner.report(rows, data["batch"], data["environment"]["device"])
+    assert text == (runner.HERE / "RESULTS.md").read_text(encoding="utf-8")

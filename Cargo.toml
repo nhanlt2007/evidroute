@@ -1,6 +1,6 @@
 [package]
 name = "evidroute"
-version = "0.3.0"
+version = "1.0.0"
 edition = "2021"
 description = "Local evidence geometry, agent monitoring and budget-constrained routing"
 license = "MIT"
@@ -14,6 +14,7 @@ crate-type = ["cdylib", "rlib"]
 nalgebra = { version = "0.35", default-features = false, features = ["std"] }
 wide = "1.8"
 pyo3 = { optional = true, version = "0.30.1", features = ["abi3-py310"] }
+rayon = "1.11"
 
 [profile.release]
 lto = "thin"

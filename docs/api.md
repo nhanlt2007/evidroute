@@ -2,6 +2,37 @@
 
 [Quickstart](../README.md) · [Tiếng Việt](#tiếng-việt) · [Limits](../SECURITY.md)
 
+## Calibrate abstention
+
+```python
+from evidroute import Evidence, ConformalGuard
+
+space = Evidence([[1., 0., 0.], [0., 1., 0.]])
+null = [space.score([i / 100., 0., 1.]) for i in range(40)]
+guard = ConformalGuard(null, alpha=0.05)
+assert guard.check(space, [0., 0., 1.]).source is None
+assert guard.check(space, [1., 0., 0.]).source == 0
+```
+
+This toy example illustrates the mechanics. For real calibration, generate independent unsupported query and candidate pairs with the same encoder, candidate count, retrieval policy and scoring settings you will deploy. If pools vary per request, fit each example on its own retrieved vectors. Keep calibration separate from threshold tuning and evaluation.
+
+For a unit query, let `r` be the residual norm and `s` the maximum signed cosine. Projected energy is `E = (1 − r)(1 + r)`. Treat **no evidence** as the null. Large `s` is nonconforming under that null. Given `n` unsupported calibration scores, compute
+
+```text
+p = (1 + count(s_i >= s)) / (n + 1)
+k = floor(alpha * (n + 1))
+```
+
+Release only if `p <= alpha`, `s > 0` and `E` strictly exceeds the kth largest calibration energy. For k = 0 nothing is released. At 0.05 the minimum calibration size allowing a release is 19. Equal energies at the cutoff block the call. If every calibration span covers the whole space, the energy floor may reach one.
+
+Under exchangeability of the unsupported calibration and future unsupported scores with a fixed scoring rule, the rank of the new score among n+1 values is uniform with random tie breaking. Counting ties against release makes this p-value conservative. At most k ranks pass, so the marginal false release probability is at most k/(n+1). Extra checks can only reduce it. Distribution shift, adaptive attempts, incorrect labels and reusing calibration data to tune the score can invalidate that interpretation. The bound does not apply separately to each query, each returned citation or factual correctness. A p-value is not a posterior probability.
+
+A negative decision has `state="NoEvidence"`, `abstain=True` and `source=None`. On support, `source` is the nearest candidate index, which can still be irrelevant. Require explicit authorization and verify the returned content.
+
+## Parallel scoring
+
+`space.score_batch(matrix)` accepts a native float32 or float64 buffer with up to 65,536 rows and 64 MiB of input. It snapshots the matrix before releasing the GIL, runs independent queries on Rayon and returns ordered `(residual, cosine, nearest)` triples. Invalid rows reject the batch. The fitted basis remains limited to 128 source vectors. Configure `RAYON_NUM_THREADS` before the first call.
+
 ## Retrieve beyond the initial top five
 
 ```python

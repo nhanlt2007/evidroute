@@ -15,6 +15,8 @@ __all__ = [
     "Ranking",
     "Span",
     "Alignment",
+    "ConformalGuard",
+    "Decision",
     "Evidence",
     "GapFit",
     "Guard",
@@ -112,6 +114,50 @@ class Evidence:
         if view is not None:
             return Alignment(*self._space.score_buffer(view.tobytes(), view.itemsize))
         return Alignment(*self._space.score(vector))
+
+    def score_batch(self, vectors) -> list[tuple[float, float, int]]:
+        """Score a native float32/64 matrix. Return residual, cosine, row index in input order."""
+        view = _view(vectors, 2)
+        if (
+            view is None
+            or view.shape[1] != self._dim
+            or not 1 <= view.shape[0] <= 65536
+            or view.nbytes > 64 * 1024 * 1024
+        ):
+            raise ValueError("expected 1..65536 native float rows up to 64 MiB")
+        return self._space.score_batch(view.tobytes(), view.itemsize)
+
+
+@dataclass(frozen=True, slots=True)
+class Decision:
+    state: Literal["Supported", "NoEvidence"]
+    source: int | None
+    p_value: float
+    energy: float
+
+    @property
+    def abstain(self) -> bool:
+        return self.state == "NoEvidence"
+
+
+class ConformalGuard:
+    """Fit once on unsupported alignments computed with the same retrieval policy."""
+
+    __slots__ = ("_guard",)
+
+    def __init__(self, unsupported: Sequence[Alignment], *, alpha: float = 0.05):
+        if not 1 <= len(unsupported) <= 1_000_000:
+            raise ValueError("invalid calibration size")
+        self._guard = _native.NullGuard([(s.residual, s.cosine) for s in unsupported], alpha)
+
+    @property
+    def energy_floor(self) -> float:
+        return self._guard.energy_floor
+
+    def check(self, space: Evidence, query: Sequence[float]) -> Decision:
+        s = space.score(query)
+        ok, p, energy = self._guard.decide(s.residual, s.cosine)
+        return Decision("Supported" if ok else "NoEvidence", s.nearest if ok else None, p, energy)
 
 
 @dataclass(frozen=True, slots=True)

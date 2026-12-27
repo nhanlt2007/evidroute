@@ -1,0 +1,86 @@
+name: Release
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish a reviewed version tag via the protected pypi environment"
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUTF8: "1"
+      OPENBLAS_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: "3.12"
+      - name: Validate versions
+        run: |
+          python - <<'PY'
+          import os, pathlib, tomllib
+          def version(file, key):
+              return tomllib.loads(pathlib.Path(file).read_text(encoding="utf-8"))[key]["version"]
+          tag = "v" + version("pyproject.toml", "project")
+          if tag != "v" + version("Cargo.toml", "package"):
+              raise SystemExit("Version mismatch")
+          if os.environ["GITHUB_REF_TYPE"] == "tag" and os.environ["GITHUB_REF_NAME"] != tag:
+              raise SystemExit("Tag mismatch")
+          PY
+          rustup default stable
+          cargo test --locked
+      - name: Build release wheel
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b
+        with:
+          maturin-version: "v1.17.1"
+          command: build
+          manylinux: auto
+          args: --locked --release --strip --out dist -i ${{ runner.os == 'Linux' && 'python3.12' || 'python' }}
+      - name: Test wheel
+        run: |
+          python -m pip install --only-binary=:all: pytest==9.2.0 numpy==2.2.6 maturin==1.17.1
+          python -m pip install --no-index dist/*.whl
+          python -m pytest -q
+          python benchmarks/stress.py
+      - name: Build source archive
+        if: runner.os == 'Linux'
+        run: maturin sdist --out dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: dist-${{ matrix.os }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    if: inputs.publish && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') && github.repository == 'nhanlt2007/evidroute' && vars.ENABLE_PYPI_PUBLISH == 'true'
+    runs-on: ubuntu-latest
+    environment: pypi
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: dist-*
+          merge-multiple: true
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086
