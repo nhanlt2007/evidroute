@@ -69,6 +69,6 @@ def test_archived_counts():
         assert r["cited"] == 2 * (n - r["refused"] + r["opened"])
         assert 2 * r["full_pairs"] <= r["hits"] <= r["opened"] + r["full_pairs"]
         assert 0 < r["used"] < r["total"]
-        if key in ("original", "independent", "validation"):
+        if key in ("original", "independent", "validation", "post_freeze"):
             assert r["hits"] / (2 * n) > 0.90
             assert r["refused"] / n > 0.98

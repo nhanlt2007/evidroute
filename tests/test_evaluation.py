@@ -64,3 +64,18 @@ def test_public_report_is_reproducible_from_counts(runner):
         assert 0 < r["p50"] <= r["p99"]
     text = runner.report(rows, data["batch"], data["environment"]["device"])
     assert text == (runner.HERE / "RESULTS.md").read_text(encoding="utf-8")
+
+
+def test_partial_probe_retains_one_gold_title_per_trial(runner, monkeypatch):
+    module = importlib.import_module("eval_pairs")
+    seen = []
+
+    def decide(question, notes):
+        from evidroute import PairDecision
+
+        seen.append(set(notes))
+        return PairDecision((), 1.0)
+
+    monkeypatch.setattr(module, "select_pair", decide)
+    assert module.partial_refusals([("question", list("ABCDEFG"))], [0]) == 2
+    assert seen == [set("ACDEF"), set("BCDEF")]

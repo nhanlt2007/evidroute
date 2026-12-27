@@ -46,5 +46,18 @@
     "total": 2504072,
     "p50_us": 954.25,
     "p99_us": 1418.291
+  },
+  "post_freeze": {
+    "queries": 2000,
+    "refused": 1971,
+    "opened": 1881,
+    "hits": 3719,
+    "cited": 3820,
+    "full_pairs": 1839,
+    "used": 399653,
+    "total": 2534107,
+    "p50_us": 941.542,
+    "p99_us": 1451.625,
+    "partial_refusals": 3542
   }
 }

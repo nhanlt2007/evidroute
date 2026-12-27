@@ -44,6 +44,17 @@ def evaluate(rows, indices, tokenizer):
     return counts
 
 
+def partial_refusals(rows, indices):
+    """Keep exactly one gold title plus four distractors, once per gold title."""
+    refused = 0
+    for i in indices:
+        question, docs = rows[i]
+        for gold in (0, 1):
+            ids = np.random.default_rng(2027 + i).permutation([gold, 2, 3, 4, 5])
+            refused += int(select_pair(question, [docs[k] for k in ids]).abstain)
+    return refused
+
+
 def run(path, train, extra):
     from transformers import AutoTokenizer
 
@@ -68,8 +79,11 @@ def run(path, train, extra):
         used = {doc.partition("\n")[0] for _, docs in rows for doc in docs}
         fitting = sample(train, 12000, split="training", exclude=used)
         used.update(doc.partition("\n")[0] for _, docs in fitting for doc in docs)
-        unseen = sample(extra, 2000, split="extra", exclude=used)
-        out["independent"] = evaluate(unseen, range(len(unseen)), tok)
+        unseen = sample(extra, 4000, split="extra", exclude=used)
+        out["independent"] = evaluate(unseen, range(2000), tok)
+        final = range(2000, 4000)
+        out["post_freeze"] = evaluate(unseen, final, tok)
+        out["post_freeze"]["partial_refusals"] = partial_refusals(unseen, final)
     return out
 
 

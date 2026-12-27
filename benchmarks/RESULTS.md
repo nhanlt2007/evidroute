@@ -25,6 +25,9 @@ Separate run from [pairs.json](pairs.json). Five English title/body passages per
 | validation | 98.36% | 96.72% | 91.47% | 4824/5357 | 84.95% | 972.875 | 1418.875 |
 | diagnostic_400 | 97.75% | 96.01% | 90.25% | 356/400 | 85.26% | 975.958 | 1447.208 |
 | independent | 98.65% | 97.51% | 94.10% | 1861/2000 | 84.00% | 954.25 | 1418.291 |
+| post_freeze | 98.55% | 97.36% | 92.98% | 1839/2000 | 84.23% | 941.542 | 1451.625 |
+
+**Partial evidence challenge.** The post-freeze questions also ran twice with just one gold source present. The selector refused 3542/4000 pools (88.55%). The table measures refusal when both gold sources are absent. Partial cases count only in this separate check.
 
 ## Batch scoring
 

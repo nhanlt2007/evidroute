@@ -5,6 +5,7 @@ import json
 import math
 import platform
 import time
+from decimal import Decimal
 from importlib.metadata import version
 from pathlib import Path
 
@@ -133,7 +134,7 @@ def report(rows, speed, device):
     ]
 
     def pct(n, d):
-        return f"{100 * n / d:.2f}%" if d else "n/a"
+        return f"{Decimal(100 * n) / d:.2f}%" if d else "n/a"
 
     for name, r in rows.items():
         out.append(
@@ -158,11 +159,19 @@ def report(rows, speed, device):
             "| Pool | Refusal | Precision | Recall | Both sources | Context saved | P50 µs | P99 µs |",
             "| :-- | --: | --: | --: | --: | --: | --: | --: |",
         ]
-        for name, r in json.loads((HERE / "pairs.json").read_text(encoding="utf8")).items():
+        counts = json.loads((HERE / "pairs.json").read_text(encoding="utf8"))
+        for name, r in counts.items():
             n = r["queries"]
             out.append(
                 f"| {name} | {pct(r['refused'], n)} | {pct(r['hits'], r['cited'])} | {pct(r['hits'], 2 * n)} | {r['full_pairs']}/{n} | {pct(r['total'] - r['used'], r['total'])} | {r['p50_us']} | {r['p99_us']} |"
             )
+        final = counts["post_freeze"]
+        refused = final["partial_refusals"]
+        total = 2 * final["queries"]
+        out += [
+            "",
+            f"**Partial evidence challenge.** The post-freeze questions also ran twice with just one gold source present. The selector refused {refused}/{total} pools ({pct(refused, total)}). The table measures refusal when both gold sources are absent. Partial cases count only in this separate check.",
+        ]
     else:
         out += [
             "",

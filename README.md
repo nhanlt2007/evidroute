@@ -27,7 +27,9 @@ EvidRoute 1.1 adds [`select_pair`](docs/api.md#select-two-sources), a local text
 | EvidRoute · geometry | 118/120 | 21/120 | 76.09% | 14.58% | 34.08 µs |
 | **EvidRoute · text pairs** | **118/120** | **114/120** | **96.12%** | **92.92%** | **970.17 µs** |
 
-**Scope matters.** The 120 questions helped tune the text policy. On all 5,357 validation questions, recall was 91.47% and refusal was 98.36%. A 400-question slice reached 97.75% refusal. These are title-selection metrics on five-candidate pools with both or neither source present. Answer correctness and cases missing just one source remain untested.
+**Scope matters.** The 120 questions helped tune the text policy. On all 5,357 validation questions, recall was 91.47% and refusal was 98.36%. A 400-question slice reached 97.75% refusal. These are title-selection metrics on five-candidate pools. Answer correctness remains untested.
+
+**What if only one source is missing?** On a further 2,000 questions after freezing the final code, recall was 92.98% with both titles present. Refusal reached 98.55% with both absent and **88.55% with just one missing**. Check each hop before relying on a selected pair.
 
 [Protocol and counters](benchmarks/README.md#two-source-text-selector) · Embedding methods use cached E5 vectors. BGE includes inference. The text policy parses full passages and scores ten candidate pairs. Existing `ConformalGuard` users keep the original geometry behavior.
 
