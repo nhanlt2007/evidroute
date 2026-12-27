@@ -8,11 +8,13 @@ from dataclasses import dataclass
 from typing import Literal, Sequence
 
 from . import _native
-from .pairs import PairDecision, select_pair
+from .pairs import PairDecision, PairPlan, pin_pair, select_pair
 from .passages import PassageIndex, Ranking, Span
 
 __all__ = [
     "PairDecision",
+    "PairPlan",
+    "pin_pair",
     "select_pair",
     "PassageIndex",
     "Ranking",
@@ -21,6 +23,7 @@ __all__ = [
     "ConformalGuard",
     "Decision",
     "Evidence",
+    "prepare_queries",
     "GapFit",
     "Guard",
     "Offer",
@@ -75,6 +78,19 @@ def _view(data, ndim):
     return None
 
 
+def prepare_queries(vectors) -> _native.QueryBatch:
+    """Snapshot and normalize a fixed matrix for reuse against different corpora."""
+    view = _view(vectors, 2)
+    if (
+        view is None
+        or not 1 <= view.shape[0] <= 65536
+        or not 1 <= view.shape[1] <= 8192
+        or view.shape[0] * view.shape[1] > 8 * 1024 * 1024
+    ):
+        raise ValueError("expected a bounded native float matrix")
+    return _native.QueryBatch(view.tobytes(), view.shape[1], view.itemsize)
+
+
 class Evidence:
     """Fit an uncentered truncated SVD to normalized passage vectors once."""
 
@@ -120,6 +136,8 @@ class Evidence:
 
     def score_batch(self, vectors) -> list[tuple[float, float, int]]:
         """Score a native float32/64 matrix. Return residual, cosine, row index in input order."""
+        if isinstance(vectors, _native.QueryBatch):
+            return self._space.score_prepared(vectors)
         view = _view(vectors, 2)
         if (
             view is None

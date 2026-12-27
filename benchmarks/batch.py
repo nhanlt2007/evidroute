@@ -6,7 +6,7 @@ import statistics
 import time
 
 import numpy as np
-from evidroute import Evidence
+from evidroute import Evidence, prepare_queries
 
 
 def measure(fn, n=100):
@@ -47,10 +47,17 @@ def batch():
 
     transform = np.linalg.inv(np.linalg.qr(docs.T, mode="r"))
 
-    def numpy_qr():
+    def normalize():
+        return queries / np.sqrt(np.einsum("ij,ij->i", queries, queries))[:, None]
+
+    prepared = prepare_queries(queries)
+    unit = normalize()
+
+    def numpy_qr(pre_normalized=False):
         # Same well-conditioned QR shortcut as Rust on this seeded workload.
-        cos = queries @ docs.T
-        cos /= np.sqrt(np.einsum("ij,ij->i", queries, queries))[:, None]
+        cos = (unit if pre_normalized else queries) @ docs.T
+        if not pre_normalized:
+            cos /= np.sqrt(np.einsum("ij,ij->i", queries, queries))[:, None]
         best = cos.argmax(axis=1)
         coordinates = cos @ transform
         residual = np.sqrt(np.maximum(0, 1 - np.einsum("ij,ij->i", coordinates, coordinates)))
@@ -75,7 +82,10 @@ def batch():
     def rust():
         return space.score_batch(queries)
 
-    for ref in (scalar(), vectorized(), numpy_qr()):
+    def cached():
+        return space.score_batch(prepared)
+
+    for ref in (scalar(), vectorized(), numpy_qr(), numpy_qr(True), cached()):
         np.testing.assert_allclose(rust(), ref, rtol=0, atol=1e-10)
     return dict(
         rayon_threads=os.getenv("RAYON_NUM_THREADS", "auto"),
@@ -83,6 +93,10 @@ def batch():
         numpy_batch=measure(vectorized),
         numpy_qr=measure(numpy_qr),
         rust=measure(rust),
+        rust_prepare=measure(lambda: prepare_queries(queries)),
+        numpy_prepare=measure(normalize),
+        rust_prepared=measure(cached),
+        numpy_prepared=measure(lambda: numpy_qr(True)),
     )
 
 

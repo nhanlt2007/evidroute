@@ -7,7 +7,7 @@
 Use this opt-in policy when an English question needs two documents. Pass exactly five authorized notes with distinct titles. Keep the result in the original candidate order.
 
 ```python
-from evidroute import select_pair
+from evidroute import pin_pair, select_pair
 
 notes = [
     "Grace Hopper\nGrace Hopper was born in New York City.",
@@ -18,12 +18,33 @@ notes = [
 ]
 decision = select_pair("Which state contains the birthplace of Grace Hopper?", notes)
 assert decision.indices == (0, 1)
+question = "Which state contains the birthplace of Grace Hopper?"
+plan = pin_pair(question, notes)
+assert plan.resolve(question, notes[::-1]).indices == (3, 4)
+assert plan.resolve(question, notes[1:]).abstain
 assert select_pair("Which physicist received the Nobel Prize in 1921?", notes).abstain
 ```
 
 Stop before calling your generator if `decision.abstain` is true. Otherwise `decision.indices` contains two zero-based positions. Verify the resulting claims against those notes. A link between titles can be incidental.
 
-The policy scores ten unordered pairs. It compares the largest score to 1,000 unsupported calibration maxima using `p = (1 + count(null >= best)) / 1001`. It rejects ties, `p > alpha` and selections with no non-stopword query overlap. The default `alpha=0.015` was chosen on validation data. The p-value describes the null ranking and does not estimate answer correctness. Use a separate evaluation before deploying to another domain. See the [training and evaluation protocol](../benchmarks/README.md#two-source-text-selector).
+`pin_pair` makes its own selection from the original five notes. Treat the plan as private request state. After refetching or reranking, pass zero to five currently authorized notes to `resolve`. Indices refer to this new list. Reordering is fine. A change to either selected title or body, even whitespace, blocks release. A changed question raises `ValueError`. A rejected plan stays rejected. A plan cannot recover evidence already absent at initial retrieval.
+
+Each of the ten candidate pairs receives a score. Compare the maximum against 1,000 calibration maxima for each scenario, using `p = (1 + count(null >= best)) / 1001`. Reject ties, no content-word overlap, `p_value > alpha` (both sources absent) or `partial_p_value > partial_alpha` (one absent). The defaults `alpha=0.015` and `partial_alpha=0.085` reflect the validation trade-off. Lowering `partial_alpha` makes direct selection stricter and can reduce recall substantially. P-values do not estimate answer correctness. See the [training protocol](../benchmarks/README.md#two-source-text-selector).
+
+## Reuse a query matrix
+
+```python
+from array import array
+from evidroute import Evidence, prepare_queries
+
+matrix = memoryview(array("d", [1, 0, 0, 1])).cast("B").cast("d", (2, 2))
+queries = prepare_queries(matrix)
+for docs in ([[1., 0.]], [[0., 1.]]):
+    space = Evidence(docs)
+    assert space.score_batch(queries) == space.score_batch(matrix)
+```
+
+Use `score_batch(matrix)` directly for a single pass. To evaluate multiple corpora against the same queries, `prepare_queries` copies and normalizes the inputs once. It accepts native float32 or float64, up to 65,536 rows, 8,192 columns and 8,388,608 elements. A prepared batch retains normalized float64 data until released. Later changes to the original array have no effect. Every call recomputes the projections.
 
 ## Calibrate abstention
 

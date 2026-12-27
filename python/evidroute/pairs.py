@@ -1,5 +1,6 @@
 """Symmetric two-source features for English title + passage candidates."""
 
+import hashlib
 import itertools
 import json
 import math
@@ -167,13 +168,140 @@ def features(question, docs):
         for m, n in zip(pair(a, c), pair(c, a), strict=True):
             row.extend((min(m, n), max(m, n)))
         result.append(row)
+    for row, links in zip(result, _links(question, docs), strict=True):
+        row.extend(links)
     return result
+
+
+def _spans(seq, n):
+    return set(zip(*(seq[i:] for i in range(n)), strict=False))
+
+
+def _links(question, docs):
+    """Measure cross-title references, names and shared phrases in both directions."""
+    tokens = words(question)
+    query_terms = set(tokens) - STOP
+    names = set(re.findall(r"\b[A-Z0-9]\w*", question))
+    query_names = {k for k in names if k.casefold() not in STOP}
+    query = " " + " ".join(tokens) + " "
+
+    def parse(d):
+        title, body = d.split("\n", 1)
+        short = title.partition(" (")[0]
+        phrase = " " + " ".join(words(short)) + " "
+        terms = words(body)
+        lead = terms[:22]
+        text = " " + " ".join(terms) + " "
+        capitalized = set(re.findall(r"\b[A-Z0-9]\w*", body))
+        chunks = [
+            k
+            for k in re.findall(r"\b(?:[A-Z]\w+)(?: (?:[A-Z]\w+|of|the|and))*", body)
+            if k.casefold() not in STOP
+        ]
+        return (
+            short,
+            phrase,
+            set(words(short)) - STOP,
+            terms,
+            set(terms) - STOP,
+            lead,
+            text,
+            capitalized,
+            chunks,
+        )
+
+    notes = list(map(parse, docs))
+    freq = Counter(term for item in notes for term in item[4])
+    out = []
+    overlap = []
+    for field, seq, widths in ((3, tokens, (2, 3, 5)), (6, query, (4, 9))):
+        for n in widths:
+            pieces = _spans(seq, n)
+            overlap.append((pieces, {id(a): _spans(a[field], n) & pieces for a in notes}))
+
+    def direction(left, right):
+        short, phrase, title, terms, body_terms, lead, text, capitalized, chunks = left
+        _, anchor, other, _, other_terms, _, other_text, other_names, _ = right
+        common = query_terms & body_terms
+        novel = common - other_terms
+        first = text.find(anchor)
+        exact = phrase in query
+        return [
+            len(terms),
+            len(body_terms) / max(1, len(terms)),
+            len(chunks),
+            len(short),
+            len(title),
+            len(capitalized),
+            len(body_terms & other),
+            ratio(body_terms | other_terms, body_terms & other_terms),
+            len(body_terms & query_terms & other_terms),
+            len(common),
+            len(novel),
+            len(novel - title),
+            len(capitalized & query_names),
+            len((capitalized & query_names) - other_names),
+            len(capitalized & other_names),
+            len(capitalized & other_names - query_names),
+            ratio(query_terms, set(lead)),
+            len(query_terms & set(lead) - other_terms),
+            len(body_terms & query_terms - title - other),
+            len(body_terms & query_terms - title - other - other_terms),
+            int(exact),
+            int(phrase in other_text),
+            int(anchor in text),
+            int(exact and anchor in text),
+            int(short in question),
+            int(short.casefold() in other_text),
+            first,
+            first / len(text),
+            int(phrase in text),
+            int(text.startswith(phrase)),
+            int(phrase in " " + " ".join(lead) + " "),
+            int(title == other),
+            int(title <= other),
+            len(title & other),
+            ratio(title, other_terms),
+            ratio(title, query_terms | other_terms),
+            ratio(title, other_terms - query_terms),
+            ratio(title, {k.casefold() for k in other_names}),
+            len(title - query_terms - other_terms),
+            len(title & query_terms - other_terms),
+            len(title & other_terms - query_terms),
+            sum(1 for word in novel if freq[word] == 1),
+            sum(1 for word in common if freq[word] >= 3),
+            len((body_terms & query_terms) - set(lead)),
+            len((body_terms & query_terms) - set(lead) - other_terms),
+            len(capitalized - {k for k in capitalized if k.casefold() in title}),
+            int("both" in tokens or "or" in tokens),
+            int("which" in tokens),
+            int("who" in tokens),
+        ]
+
+    for a, b in itertools.combinations(notes, 2):
+        row = []
+        for i, j in zip(direction(a, b), direction(b, a), strict=True):
+            row.extend((min(i, j), max(i, j)))
+        for pieces, hits in overlap:
+            x, y = hits[id(a)], hits[id(b)]
+            row.extend(
+                [
+                    len(pieces - x - y),
+                    ratio(pieces, x | y),
+                    len(x & y),
+                    min(len(x), len(y)),
+                    max(len(x), len(y)),
+                ]
+            )
+        out.append(row)
+    return out
 
 
 @dataclass(frozen=True, slots=True)
 class PairDecision:
     indices: tuple[int, ...]
     p_value: float
+    partial_p_value: float = 1.0
 
     @property
     def abstain(self):
@@ -197,37 +325,91 @@ def _predict(model, row):
     return score
 
 
-def select_pair(question: str, candidates: list[str], *, alpha: float = 0.015) -> PairDecision:
+def select_pair(
+    question: str, candidates: list[str], *, alpha: float = 0.015, partial_alpha: float = 0.085
+) -> PairDecision:
     """Choose two of five distinct authorized English notes, each 'title\\nbody'.
 
     Use only for two-hop selection. Calibrated on HotpotQA missing-title pools.
     No provider calls, model downloads, source IDs or external predictions required.
     """
-    if not isinstance(question, str) or not question.strip() or len(question) > 4096:
+    if type(question) is not str or len(question) > 4096 or not question.strip():
         raise ValueError("expected a nonempty question up to 4096 characters")
     if type(alpha) not in (int, float) or not 0 < alpha < 1:
         raise ValueError("expected 0 < alpha < 1")
-    if not isinstance(candidates, (list, tuple)) or len(candidates) != 5:
+    if type(partial_alpha) not in (int, float) or not 0 < partial_alpha < 1:
+        raise ValueError("expected 0 < partial_alpha < 1")
+    candidates = _snapshot(candidates)
+    model = _model()
+    scores = [_predict(model, row) for row in features(question, candidates)]
+    best = max(scores)
+
+    def tail(null):
+        return (1 + len(null) - bisect_left(null, best)) / (1 + len(null))
+
+    p = tail(model["null"])
+    partial = tail(model["partial"])
+    if p > alpha or partial > partial_alpha or scores.count(best) != 1:
+        return PairDecision((), p, partial)
+    indices = tuple(itertools.combinations(range(5), 2))[scores.index(best)]
+    terms = set(words(question)) - STOP
+    if all(terms.isdisjoint(words(candidates[i])) for i in indices):
+        return PairDecision((), p, partial)
+    return PairDecision(indices, p, partial)
+
+
+def _snapshot(candidates, *, resolving=False):
+    if type(candidates) not in (list, tuple) or len(candidates) > 5:
+        raise ValueError("expected five titled notes")
+    candidates = tuple(candidates)
+    if len(candidates) > 5 or (not resolving and len(candidates) != 5):
         raise ValueError("expected five titled notes")
     titles = set()
     for d in candidates:
-        if not isinstance(d, str) or len(d) > 16384:
+        if type(d) is not str or len(d) > 16384:
             raise ValueError("invalid note")
         title, _, body = d.partition("\n")
         key = unicodedata.normalize("NFC", title.strip())
         if not key or not body.strip() or key in titles:
             raise ValueError("expected distinct titles and nonempty bodies")
         titles.add(key)
-    model = _model()
-    scores = [_predict(model, row) for row in features(question, candidates)]
-    best = max(scores)
-    null = model["null"]
-    p = (1 + len(null) - bisect_left(null, best)) / (1 + len(null))
-    if p > alpha or scores.count(best) != 1:
-        return PairDecision((), p)
-    indices = tuple(itertools.combinations(range(5), 2))[scores.index(best)]
-    # The passages can strongly support each other while ignoring the query.
-    terms = set(words(question)) - STOP
-    if all(terms.isdisjoint(words(candidates[i])) for i in indices):
-        return PairDecision((), p)
-    return PairDecision(indices, p)
+    return candidates
+
+
+def _digest(text):
+    return hashlib.sha256(text.encode("utf-8")).digest()
+
+
+@dataclass(frozen=True, slots=True)
+class PairPlan:
+    """Request-local selection. Keep it inside the trusted application."""
+
+    _question: bytes
+    _notes: tuple[bytes, ...]
+    _decision: PairDecision
+
+    def resolve(self, question: str, candidates: list[str]) -> PairDecision:
+        """Revalidate selected content against up to five currently authorized notes."""
+        if (
+            type(question) is not str
+            or len(question) > 4096
+            or _digest(question) != self._question
+        ):
+            raise ValueError("plan belongs to a different question")
+        current = _snapshot(candidates, resolving=True)
+        d = self._decision
+        if d.abstain:
+            return d
+        matches = tuple(i for i, note in enumerate(current) if _digest(note) in self._notes)
+        return PairDecision(matches if len(matches) == 2 else (), d.p_value, d.partial_p_value)
+
+
+def pin_pair(
+    question: str, candidates: list[str], *, alpha: float = 0.015, partial_alpha: float = 0.085
+) -> PairPlan:
+    """Pin a choice before reranking or refetching. Never substitute another document."""
+    notes = _snapshot(candidates)
+    decision = select_pair(question, notes, alpha=alpha, partial_alpha=partial_alpha)
+    return PairPlan(
+        _digest(question), tuple(_digest(notes[i]) for i in decision.indices), decision
+    )

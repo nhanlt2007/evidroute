@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 from eval_public import E5, sample
-from evidroute import select_pair
+from evidroute import pin_pair, select_pair
 from train_pairs import VALIDATION_SIZE
 
 
@@ -41,18 +41,26 @@ def evaluate(rows, indices, tokenizer):
     counts["p50_us"], counts["p99_us"] = [
         round(sorted(t)[math.ceil(len(t) * f) - 1], 3) for f in (0.5, 0.99)
     ]
+    counts.update(partial_refusals(rows, indices))
     return counts
 
 
 def partial_refusals(rows, indices):
     """Keep exactly one gold title plus four distractors, once per gold title."""
-    refused = 0
+    refused = pinned = pinned_hits = 0
     for i in indices:
         question, docs = rows[i]
+        initial = np.random.default_rng(2027 + i).permutation(5)
+        original = [docs[k] for k in initial]
+        plan = pin_pair(question, original)
+        restored = plan.resolve(question, original)
+        pinned_hits += sum(int(initial[j] < 2) for j in restored.indices)
         for gold in (0, 1):
             ids = np.random.default_rng(2027 + i).permutation([gold, 2, 3, 4, 5])
-            refused += int(select_pair(question, [docs[k] for k in ids]).abstain)
-    return refused
+            remaining = [docs[k] for k in ids]
+            refused += int(select_pair(question, remaining).abstain)
+            pinned += int(plan.resolve(question, remaining).abstain)
+    return dict(partial_refusals=refused, pinned_refusals=pinned, pinned_hits=pinned_hits)
 
 
 def run(path, train, extra):
@@ -79,11 +87,11 @@ def run(path, train, extra):
         used = {doc.partition("\n")[0] for _, docs in rows for doc in docs}
         fitting = sample(train, 12000, split="training", exclude=used)
         used.update(doc.partition("\n")[0] for _, docs in fitting for doc in docs)
-        unseen = sample(extra, 4000, split="extra", exclude=used)
+        unseen = sample(extra, 6000, split="extra", exclude=used)
         out["independent"] = evaluate(unseen, range(2000), tok)
         final = range(2000, 4000)
         out["post_freeze"] = evaluate(unseen, final, tok)
-        out["post_freeze"]["partial_refusals"] = partial_refusals(unseen, final)
+        out["fresh"] = evaluate(unseen, range(4000, 6000), tok)
     return out
 
 

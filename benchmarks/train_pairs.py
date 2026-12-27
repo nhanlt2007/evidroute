@@ -18,9 +18,9 @@ def build(x, y):
     from sklearn.ensemble import HistGradientBoostingClassifier
 
     clf = HistGradientBoostingClassifier(
-        max_iter=170,
+        max_iter=180,
         l2_regularization=1,
-        max_leaf_nodes=15,
+        max_leaf_nodes=20,
         early_stopping=False,
         random_state=42,
     )
@@ -53,20 +53,35 @@ def build(x, y):
 
 def _group(row):
     q, d = row
-    return np.array(features(q, d[2:]) + features(q, d[:5]))
+    # Pair order is lexicographic. Train on the complete pool, two distractor
+    # pairs and every single-gold pair from both partial pools.
+    return np.array(
+        features(q, d[:5])[:7]
+        + features(q, d[2:])[:2]
+        + features(q, [d[0], *d[2:6]])[:4]
+        + features(q, d[1:6])[:4]
+    )
 
 
 def train(rows):
-    # Each group contains all ten unordered pairs. The features never see labels.
+    # Only the first pair in each group contains both gold titles.
     from concurrent.futures import ProcessPoolExecutor
 
     with ProcessPoolExecutor(max_workers=6) as pool:
         x = np.concatenate(list(pool.map(_group, (rows[i] for i in TRAIN), chunksize=100)))
     y = np.zeros(len(x), dtype=np.int32)
-    y[10::20] = 1
+    y[::17] = 1
     model = build(np.asarray(x), y)
     model["null"] = sorted(
         max(_predict(model, row) for row in features(rows[i][0], rows[i][1][2:]))
+        for i in CALIBRATION
+    )
+    # One partial per question to avoid treating dependent pairs as independent.
+    model["partial"] = sorted(
+        max(
+            _predict(model, row)
+            for row in features(rows[i][0], [rows[i][1][i % 2], *rows[i][1][2:6]])
+        )
         for i in CALIBRATION
     )
     return model

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.0
+
+- Train on partial evidence and add a second calibration gate to `select_pair`. Decisions can change for existing callers.
+- Add `pin_pair` to check the survival of both selected sources across retrieval stages. Report direct and pinned refusal independently.
+- Process four queries against two sources per SIMD tile. Add `prepare_queries` for repeated scoring across corpora.
+
 ## 1.1.0
 
 - Add the opt-in `select_pair` English two-hop selector, its numeric model, training recipe and separate held-out evaluation.

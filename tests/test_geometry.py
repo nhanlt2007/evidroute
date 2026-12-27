@@ -204,3 +204,40 @@ def test_tiled_projection_matches_direct_svd(kind):
     x[6, 0] = np.nan
     with pytest.raises(ValueError):
         space.score_batch(x)
+
+
+@pytest.mark.parametrize("d,n", [(1, 1), (5, 7), (33, 4), (128, 8), (769, 9)])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_prepared_snapshot_and_reuse(d, n, dtype):
+    from evidroute import prepare_queries
+
+    rng = np.random.default_rng(77)
+    x = rng.normal(size=(19, d)).astype(dtype)[::-1]
+    original = x.copy()
+    queries = prepare_queries(x)
+    x[:] = np.nan
+    for _ in range(2):
+        space = Evidence(rng.normal(size=(n, d)))
+        assert space.score_batch(queries) == space.score_batch(original)
+    with pytest.raises(ValueError):
+        Evidence(np.ones((1, d + 1))).score_batch(queries)
+
+
+def test_bad_prepared_inputs():
+    from evidroute import _native, prepare_queries
+
+    for bad in (
+        [],
+        np.ones((1, 0)),
+        np.empty((0, 4)),
+        np.ones((4,)),
+        np.ones((65537, 1)),
+        np.zeros((4, 3)),
+        np.full((9, 12), np.inf),
+        np.full((9, 12), np.nan),
+    ):
+        with pytest.raises(ValueError):
+            prepare_queries(bad)
+    for data, width, d in [(b"", 8, 1), (b"x", 8, 1), (b"x" * 16, 0, 0), (b"x" * 16, 8, 8193)]:
+        with pytest.raises(ValueError):
+            _native.QueryBatch(data, d, width)

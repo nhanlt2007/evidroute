@@ -69,6 +69,59 @@ def test_archived_counts():
         assert r["cited"] == 2 * (n - r["refused"] + r["opened"])
         assert 2 * r["full_pairs"] <= r["hits"] <= r["opened"] + r["full_pairs"]
         assert 0 < r["used"] < r["total"]
-        if key in ("original", "independent", "validation", "post_freeze"):
+        if key in ("original", "independent", "validation", "post_freeze", "fresh"):
             assert r["hits"] / (2 * n) > 0.90
             assert r["refused"] / n > 0.98
+
+
+def test_plan_checks_both_sources_and_question():
+    from evidroute import pin_pair
+
+    plan = pin_pair(QUESTION, NOTES)
+    assert plan.resolve(QUESTION, NOTES).indices == (0, 1)
+    assert plan.resolve(QUESTION, NOTES[::-1]).indices == (3, 4)
+    assert plan.resolve(QUESTION, NOTES[:2]).indices == (0, 1)
+    assert plan.resolve(QUESTION, []).abstain
+    for missing in (0, 1):
+        rest = [d for i, d in enumerate(NOTES) if i != missing]
+        assert plan.resolve(QUESTION, rest).abstain
+        assert plan.resolve(QUESTION, [*rest, "York\nA city in England."]).abstain
+        assert plan.resolve(QUESTION, [*rest, NOTES[missing] + "!"]).abstain
+    with pytest.raises(ValueError):
+        plan.resolve("A different question", NOTES)
+    with pytest.raises(ValueError):
+        plan.resolve(QUESTION, [NOTES[0]] * 2)
+
+
+def test_pinned_abstention_is_sticky():
+    from evidroute import pin_pair
+
+    plan = pin_pair(QUESTION, NOTES, partial_alpha=0.0001)
+    assert plan.resolve(QUESTION, NOTES).abstain
+
+
+@pytest.mark.parametrize("value", [0, 1, True, None, float("nan"), float("inf")])
+def test_partial_cutoff_validation(value):
+    with pytest.raises(ValueError):
+        select_pair(QUESTION, NOTES, partial_alpha=value)
+
+
+def test_partial_tail_boundary_and_empty_terms():
+    decision = select_pair(QUESTION, NOTES)
+    p = decision.partial_p_value
+    assert 0 < p <= 0.085
+    assert select_pair(QUESTION, NOTES, partial_alpha=p) == decision
+    assert select_pair(QUESTION, NOTES, partial_alpha=p / 2).abstain
+    assert select_pair("?", [f"{i}\n!!!" for i in range(5)]).abstain
+
+
+def test_partial_benchmark_totals():
+    counts = json.loads((Path(__file__).parents[1] / "benchmarks/pairs.json").read_text())
+    for row in counts.values():
+        total = 2 * row["queries"]
+        assert 0 <= row["partial_refusals"] <= total
+        assert row["pinned_hits"] == row["hits"]
+        # Each accepted pair survives once per incorrectly selected title.
+        assert total - row["pinned_refusals"] == 2 * row["opened"] - row["hits"]
+    assert counts["post_freeze"]["partial_refusals"] > 3542
+    assert counts["fresh"]["pinned_refusals"] / 4000 > 0.98

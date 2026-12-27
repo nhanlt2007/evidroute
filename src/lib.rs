@@ -36,6 +36,37 @@ mod bindings {
         }
     }
 
+    /// Own a bounded immutable snapshot. Normalization is independent of the corpus.
+    #[pyclass(frozen, module = "evidroute._native")]
+    struct QueryBatch {
+        rows: Vec<Vec<f64>>,
+        dimension: usize,
+    }
+    #[pymethods]
+    impl QueryBatch {
+        #[new]
+        fn new(py: Python<'_>, data: &[u8], dimension: usize, width: usize) -> PyResult<Self> {
+            if !(1..=geometry::MAX_DIM).contains(&dimension)
+                || !matches!(width, 4 | 8)
+                || data.is_empty()
+                || data.len() / width > 8 * 1024 * 1024
+                || !data.len().is_multiple_of(dimension * width)
+                || data.len() / (width * dimension) > 65536
+            {
+                return Err(PyValueError::new_err("invalid prepared batch"));
+            }
+            let rows = py.detach(|| {
+                data.par_chunks_exact(width * dimension)
+                    .with_min_len(16)
+                    .map(|b| {
+                        geometry::unit(decode(b, width)?, dimension).map_err(PyValueError::new_err)
+                    })
+                    .collect::<PyResult<Vec<_>>>()
+            })?;
+            Ok(Self { rows, dimension })
+        }
+    }
+
     #[pyclass(frozen, module = "evidroute._native")]
     struct Subspace(Space);
 
@@ -76,6 +107,16 @@ mod bindings {
             }
             self.score(decode(data, width)?)
         }
+        fn score_prepared(
+            &self,
+            py: Python<'_>,
+            batch: &QueryBatch,
+        ) -> PyResult<Vec<(f64, f64, usize)>> {
+            if batch.dimension != self.0.dimension() {
+                return Err(PyValueError::new_err("wrong query dimension"));
+            }
+            Ok(py.detach(|| self.0.prepared(&batch.rows)))
+        }
         fn score_batch(
             &self,
             py: Python<'_>,
@@ -90,22 +131,22 @@ mod bindings {
                 return Err(PyValueError::new_err("invalid row count"));
             }
             py.detach(|| {
-                let groups = data
-                    .par_chunks(stride * 4)
+                let mut out = vec![(0., 0., 0); data.len() / stride];
+                data.par_chunks(stride * 4)
+                    .zip(out.par_chunks_mut(4))
                     .with_min_len(4)
-                    .map(|block| {
+                    .try_for_each(|(block, output)| -> PyResult<()> {
                         let rows = block
                             .chunks_exact(stride)
-                            .map(|b| decode(b, width))
+                            .map(|b| {
+                                geometry::unit(decode(b, width)?, self.0.dimension())
+                                    .map_err(PyValueError::new_err)
+                            })
                             .collect::<PyResult<Vec<_>>>()?;
-                        self.0.score_tile(rows).map_err(PyValueError::new_err)
-                    })
-                    .collect::<PyResult<Vec<_>>>()?;
-                Ok(groups
-                    .into_iter()
-                    .flatten()
-                    .map(|s| (s.residual, s.cosine, s.nearest))
-                    .collect())
+                        self.0.write_tile(&rows, output);
+                        Ok(())
+                    })?;
+                Ok(out)
             })
         }
         #[getter]
@@ -225,6 +266,7 @@ mod bindings {
     fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add_function(wrap_pyfunction!(prune, m)?)?;
         m.add_class::<Subspace>()?;
+        m.add_class::<QueryBatch>()?;
         m.add_class::<Tracker>()?;
         m.add_class::<NullGuard>()?;
         m.add_function(wrap_pyfunction!(allocate, m)?)?;

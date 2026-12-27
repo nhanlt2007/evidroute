@@ -77,5 +77,13 @@ def test_partial_probe_retains_one_gold_title_per_trial(runner, monkeypatch):
         return PairDecision((), 1.0)
 
     monkeypatch.setattr(module, "select_pair", decide)
-    assert module.partial_refusals([("question", list("ABCDEFG"))], [0]) == 2
-    assert seen == [set("ACDEF"), set("BCDEF")]
+
+    class Plan:
+        def resolve(self, question, notes):
+            return decide(question, notes)
+
+    monkeypatch.setattr(module, "pin_pair", lambda question, notes: Plan())
+    assert module.partial_refusals([("question", list("ABCDEFG"))], [0]) == dict(
+        partial_refusals=2, pinned_refusals=2, pinned_hits=0
+    )
+    assert seen == [set("ABCDE"), set("ACDEF"), set("ACDEF"), set("BCDEF"), set("BCDEF")]

@@ -29,7 +29,7 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
         .fold(acc.reduce_add(), |s, (x, y)| s + x * y)
 }
 
-fn unit(mut v: Vec<f64>, d: usize) -> Result<Vec<f64>> {
+pub(crate) fn unit(mut v: Vec<f64>, d: usize) -> Result<Vec<f64>> {
     if v.len() != d || d == 0 || d > MAX_DIM {
         return Err("invalid embedding dimension");
     }
@@ -59,6 +59,47 @@ fn unit(mut v: Vec<f64>, d: usize) -> Result<Vec<f64>> {
         *x /= n;
     }
     Ok(v)
+}
+
+// Use the same accumulation order for a single normalized query and the SIMD tile.
+#[inline]
+fn cosine(a: &[f64], b: &[f64]) -> f64 {
+    let (x, l) = a.as_chunks::<4>();
+    let (y, r) = b.as_chunks::<4>();
+    let acc = x.iter().zip(y).fold(f64x4::splat(0.), |acc, (u, v)| {
+        f64x4::from_array(*u).mul_add(f64x4::from_array(*v), acc)
+    });
+    l.iter()
+        .zip(r)
+        .fold(acc.reduce_add(), |s, (a, b)| s + a * b)
+}
+
+#[cfg(feature = "pyo3")]
+#[inline]
+fn tile_dot(docs: &[Vec<f64>; 2], queries: [&Vec<f64>; 4]) -> [[f64; 2]; 4] {
+    let parts = queries.map(|r| r.as_chunks::<4>());
+    let [(left, l), (right, r)] = docs.each_ref().map(|d| d.as_chunks::<4>());
+    let mut x = [f64x4::splat(0.); 4];
+    let mut y = x;
+    for (i, (a, b)) in left.iter().zip(right).enumerate() {
+        let u = f64x4::from_array(*a);
+        let v = f64x4::from_array(*b);
+        for k in 0..4 {
+            let z = f64x4::from_array(parts[k].0[i]);
+            x[k] = u.mul_add(z, x[k]);
+            y[k] = v.mul_add(z, y[k]);
+        }
+    }
+    std::array::from_fn(|k| {
+        [
+            l.iter()
+                .zip(parts[k].1)
+                .fold(x[k].reduce_add(), |s, (a, b)| s + a * b),
+            r.iter()
+                .zip(parts[k].1)
+                .fold(y[k].reduce_add(), |s, (a, b)| s + a * b),
+        ]
+    })
 }
 
 #[derive(Debug)]
@@ -165,52 +206,53 @@ impl Space {
         let x = unit(vector, self.docs[0].len())?;
         let mut cosines = [0.; MAX_DOCS];
         for (value, doc) in cosines.iter_mut().zip(&self.docs) {
-            *value = dot(doc, &x);
+            *value = cosine(doc, &x);
         }
-        Ok(self.finish(x, &cosines))
+        Ok(self.finish(&x, &cosines))
+    }
+
+    /// Score an immutable normalized matrix. No projection or result is cached.
+    #[cfg(feature = "pyo3")]
+    pub(crate) fn prepared(&self, rows: &[Vec<f64>]) -> Vec<(f64, f64, usize)> {
+        let mut out = vec![(0., 0., 0); rows.len()];
+        rows.par_chunks(4)
+            .zip(out.par_chunks_mut(4))
+            .with_min_len(4)
+            .for_each(|(tile, output)| self.write_tile(tile, output));
+        out
     }
 
     #[cfg(feature = "pyo3")]
-    pub(crate) fn score_tile(&self, rows: Vec<Vec<f64>>) -> Result<Vec<Score>> {
-        if rows.len() != 4 || self.dimension() < 128 || !self.dimension().is_multiple_of(16) {
-            return rows.into_iter().map(|row| self.score(row)).collect();
-        }
-        let rows: [Vec<f64>; 4] = rows
-            .into_iter()
-            .map(|row| unit(row, self.dimension()))
-            .collect::<Result<Vec<_>>>()?
-            .try_into()
-            .map_err(|_| "invalid tile size")?;
-        let mut dots = [[0.; MAX_DOCS]; 4];
-        for (j, doc) in self.docs.iter().enumerate() {
-            let mut sums = [[f64x4::splat(0.); 4]; 4];
-            let (chunks, tail) = doc.as_chunks::<16>();
-            let parts = rows.each_ref().map(|r| r.as_chunks::<16>());
-            for (i, chunk) in chunks.iter().enumerate() {
-                for (lane, block) in chunk.as_chunks::<4>().0.iter().enumerate() {
-                    let d = f64x4::from_array(*block);
-                    for k in 0..4 {
-                        sums[k][lane] +=
-                            d * f64x4::from_array(parts[k].0[i].as_chunks::<4>().0[lane]);
-                    }
+    pub(crate) fn write_tile(&self, tile: &[Vec<f64>], output: &mut [(f64, f64, usize)]) {
+        let mut cosines = [[0.; MAX_DOCS]; 4];
+        if let [a, b, c, d] = tile {
+            let (pairs, rest) = self.docs.as_chunks::<2>();
+            for (j, docs) in pairs.iter().enumerate() {
+                let scores = tile_dot(docs, [a, b, c, d]);
+                for (row, pair) in cosines.iter_mut().zip(scores) {
+                    row[2 * j] = pair[0];
+                    row[2 * j + 1] = pair[1];
                 }
             }
-            for k in 0..4 {
-                let [a, b, c, d] = sums[k];
-                dots[k][j] = tail
-                    .iter()
-                    .zip(parts[k].1)
-                    .fold(((a + b) + (c + d)).reduce_add(), |acc, (u, v)| acc + u * v);
+            if let [doc] = rest {
+                for (row, x) in cosines.iter_mut().zip(tile) {
+                    row[2 * pairs.len()] = cosine(doc, x);
+                }
+            }
+        } else {
+            for (r, x) in tile.iter().enumerate() {
+                for (j, doc) in self.docs.iter().enumerate() {
+                    cosines[r][j] = cosine(doc, x);
+                }
             }
         }
-        Ok(rows
-            .into_iter()
-            .zip(&dots)
-            .map(|(x, c)| self.finish(x, c))
-            .collect())
+        for ((x, c), dest) in tile.iter().zip(&mut cosines).zip(output) {
+            let s = self.finish(x, c);
+            *dest = (s.residual, s.cosine, s.nearest);
+        }
     }
 
-    fn finish(&self, x: Vec<f64>, cosines: &[f64; MAX_DOCS]) -> Score {
+    fn finish(&self, x: &[f64], cosines: &[f64; MAX_DOCS]) -> Score {
         let (mut cosine, mut nearest) = (f64::NEG_INFINITY, 0);
         for (i, &c) in cosines[..self.docs.len()].iter().enumerate() {
             if c > cosine {
@@ -225,14 +267,14 @@ impl Space {
                 .iter()
                 .map(|col| dot(col, &cosines[..col.len()]).powi(2))
                 .sum(),
-            None => self.basis.iter().map(|b| dot(b, &x).powi(2)).sum(),
+            None => self.basis.iter().map(|b| dot(b, x).powi(2)).sum(),
         };
         let residual = if energy < 1.0 - 1e-6 {
             (1.0 - energy).sqrt()
         } else {
-            let mut err = x.clone();
+            let mut err = x.to_vec();
             for b in &self.basis {
-                let w = dot(b, &x);
+                let w = dot(b, x);
                 for (r, y) in err.iter_mut().zip(b) {
                     *r -= w * y;
                 }

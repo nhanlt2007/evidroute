@@ -31,6 +31,10 @@ The adapter examples use synchronous client calls. Keep credentials out of input
 
 The optional web demo pins an [upstream Pillow fix](https://github.com/python-pillow/Pillow/commit/f1d7ae17507a9131ee5f7599dd045a6ef4d40e08) by commit and SHA-256 in [demo-requirements.txt](examples/demo-requirements.txt). The demo rejects older versions at startup. Use this development snapshot in an isolated environment until a patched stable wheel is available. Pillow 13.0.0 was flagged by [GHSA-rr9w-vmjp-9cg9](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9). The text-only demo has no image inputs and never invokes ImageMath. Keep the demo isolated and review dependency advisories before hosting.
 
+## Query and evidence lifetimes
+
+A prepared query batch owns a normalized copy. Use request or tenant scoped storage and release it when no longer needed. The pair plan compares exact question and note contents using SHA-256. Keep the plan on the trusted server. Digests are neither access credentials nor anonymization. Reauthorize each document before resolution. Use the same immutable note snapshot for resolution and generation. A changed or missing selected source requires abstention or a new retrieval. A wrong initial choice can still pass.
+
 ## Reporting
 
 Use [private vulnerability reporting](https://github.com/nhanlt2007/evidroute/security/advisories/new) for sensitive findings. Include the package version, platform, expected behavior and a minimal synthetic reproduction. Omit credentials, private prompts, real user data and production logs.
