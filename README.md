@@ -80,7 +80,7 @@ Authorized passages + your scores
 
 **100% local execution.** The installed library sends no data over the network and collects no telemetry. You control retrieval, embedding, model calls and tool permissions. The optional Qwen benchmark requires explicit opt-in.
 
-A correct quote can still answer the wrong question. In a [separate source-selection test](benchmarks/README.md#source-selection-under-missing-evidence), Qwen selected valid source IDs for **2 of 8 unsupported questions**. Keep a separate relevance check and enforce authorization before retrieval.
+On the [Vietnamese source-selection challenge](benchmarks/README.md#source-selection-under-missing-evidence), the compact Qwen policy abstained on **8/8 unsupported questions**, up from 6/8. It returned the expected citations and anchors for **14/16 answerable questions** and declined two. These are development results. A valid quote can still answer the wrong question. Authorize sources before retrieval and check relevance separately.
 
 **Can a synthetic prompt injection make your pipeline accept an irrelevant quote?** Try it offline with invented data. Share a minimal regression test with the expected decision, observed decision and package version. Use [private reporting](SECURITY.md#reporting) for security findings and the [contribution guide](CONTRIBUTING.md) for ordinary test cases.
 

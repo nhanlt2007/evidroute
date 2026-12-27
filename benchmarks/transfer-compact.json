@@ -1,0 +1,14 @@
+{
+  "all_sources_retrieved": 16,
+  "answerable": 16,
+  "documents": 43,
+  "excerpt_tokens": 893,
+  "negative_abstention": 8,
+  "positive_abstention": 2,
+  "positive_released": 14,
+  "queries": 24,
+  "released_with_exact_refs_and_anchors": 14,
+  "saved_pct": 80.94,
+  "top5_tokens": 4685,
+  "unsupported": 8
+}

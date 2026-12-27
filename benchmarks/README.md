@@ -124,7 +124,7 @@ mkdir -p .cache
 base=https://raw.githubusercontent.com/nhanlt2007/minh-chung-rag/38fd20defa379b6780cb654dd153ccce5a78aacc
 curl -fL "$base/docs/corpus.json" -o .cache/corpus.json
 curl -fL "$base/reports/challenge.json" -o .cache/challenge.json
-for mode in copy ids five; do
+for mode in copy ids five compact; do
     HF_HUB_OFFLINE=1 python benchmarks/transfer.py .cache --mode "$mode" --local-qwen
 done
 ```
@@ -136,5 +136,10 @@ This study uses 43 Vietnamese ML notes, 16 answerable questions and eight unsupp
 | Copy excerpts | 14/16 | 0/16 | 0/16 | 0/8 |
 | Select excerpt IDs | 14/16 | 15/16 | 13/16 | 2/8 |
 | Select IDs from five full sources | 16/16 | 14/16 | 13/16 | 2/8 |
+| [Compact notes + stricter Qwen prompt](transfer-compact.json) | 16/16 | 14/16 | 14/16 | 0/8 |
+
+Two temperature-zero runs of the opt-in [compact policy](../python/evidroute/vietnamese.py) produced identical totals. Qwen returned an empty array for all eight unsupported cases and for two supported ones. Blocked, malformed and failed responses never count as model abstentions. The development questions informed prompt and extraction choices. These results describe this model and dataset, without a statistical guarantee.
+
+The compact mode starts with the strongest note. For comparisons it adds the top-five note covering the most new query terms, if any. It takes a contiguous sentence range from the first match through the last sentence contributing at least two new terms, falling back to the first sentence. Trimming can omit qualifications. The model must match the requested subgroup and experimental method. Across **all 24** questions, including abstentions, E5 counted **893 vs 4,685** source-text tokens (80.94% saved). This excludes prompts, JSON, generated tokens and embedding costs. The older modes retain their original prompts.
 
 In copy mode the model abstained on four answerable questions and verification blocked the other 12. Index selection improves coverage but permits irrelevant selections. The evaluation measures source choice and anchor coverage. It cannot establish entailment, generalization to other domains or resistance to prompt injection.

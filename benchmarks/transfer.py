@@ -8,6 +8,7 @@ from collections import Counter
 from pathlib import Path
 
 from evidroute import PassageIndex, resolve_citations, verify_quotes
+from evidroute.vietnamese import QWEN_CITATIONS, compact_notes
 
 CORPUS = "17387dc7d9c0232ec2c297513cfb283403d9a92758fc1a0aad3b87f89440f0ec"
 QUESTIONS = "191548a3507c079ddba24885885a4bed7e79565bf96943f5cf92c31480f8e397"
@@ -38,7 +39,7 @@ def generate(question, texts, mode):
     body = dict(
         model="minh-chung-qwen",
         input=json.dumps(dict(question=question, sources=sources), ensure_ascii=False),
-        system_prompt=PICK if picking else PROMPT,
+        system_prompt=QWEN_CITATIONS if mode == "compact" else (PICK if picking else PROMPT),
         max_output_tokens=64 if picking else 384,
         temperature=0,
         reasoning="off",
@@ -104,6 +105,7 @@ def encode(docs, questions):
         scores(docs),
         scores(index.sentences),
         [len(tok.encode(s, add_special_tokens=False)) for s in docs],
+        tok,
     )
 
 
@@ -112,17 +114,25 @@ def evaluate(root, run_model, mode):
     rows = load(root / "challenge.json", QUESTIONS)["rows"]
     docs = [c["text"] for c in cards]
     questions = [r["question"] for r in rows]
-    index, doc, sent, lengths = encode(docs, questions)
+    index, doc, sent, lengths, tokenizer = encode(docs, questions)
     counts = Counter(queries=len(rows), documents=len(docs))
     for i, question in enumerate(questions):
         ranked = index.rank(question, doc[i], sent[i])
         spans = index.extract(ranked, lengths)
         texts = [docs[s.source][s.start : s.end] for s in spans]
         ids = [cards[s.source]["id"] for s in spans]
-        if mode == "five":
+        if mode in ("five", "compact"):
             top = sorted(range(len(cards)), key=ranked.scores.__getitem__, reverse=True)[:5]
             texts = [docs[k] for k in top]
             ids = [cards[k]["id"] for k in top]
+            if mode == "compact":
+                spans = compact_notes(question, texts)
+                texts = [texts[s.source][s.start : s.end] for s in spans]
+                ids = [ids[s.source] for s in spans]
+                counts["top5_tokens"] += sum(lengths[k] for k in top)
+                counts["excerpt_tokens"] += sum(
+                    len(tokenizer.encode(t, add_special_tokens=False)) for t in texts
+                )
         gold = set(rows[i]["refs"])
         counts["answerable" if gold else "unsupported"] += 1
         if gold:
@@ -151,6 +161,10 @@ def evaluate(root, run_model, mode):
                         a in "\n".join(quotes) for a in rows[i]["anchors"]
                     )
                     counts["released_with_exact_refs_and_anchors"] += int(correct)
+    if mode == "compact":
+        counts["saved_pct"] = round(
+            100 * (1 - counts["excerpt_tokens"] / counts["top5_tokens"]), 2
+        )
     return dict(sorted(counts.items()))
 
 
@@ -160,6 +174,6 @@ if __name__ == "__main__":
     parser.add_argument(
         "--local-qwen", action="store_true", help="Send 24 public prompts to localhost only"
     )
-    parser.add_argument("--mode", choices=("copy", "ids", "five"), default="ids")
+    parser.add_argument("--mode", choices=("copy", "ids", "five", "compact"), default="ids")
     args = parser.parse_args()
     print(json.dumps(evaluate(args.directory, args.local_qwen, args.mode), indent=2))
