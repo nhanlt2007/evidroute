@@ -1,0 +1,265 @@
+"""Local decisions for existing embeddings and measured model profiles."""
+
+from __future__ import annotations
+
+import math
+import unicodedata
+from dataclasses import dataclass
+from typing import Literal, Sequence
+
+from . import _native
+
+__all__ = [
+    "Alignment",
+    "Evidence",
+    "GapFit",
+    "Guard",
+    "Offer",
+    "Plan",
+    "Reservation",
+    "Selection",
+    "calibrate_gap",
+    "route",
+    "select",
+    "verify_quotes",
+]
+
+
+def _uint(name: str, n: int) -> int:
+    if type(n) is not int or not 0 <= n < 2**64:
+        raise ValueError(f"{name} must be a nonnegative 64-bit integer")
+    return n
+
+
+def _unit(x: float) -> float:
+    if isinstance(x, bool) or not 0 <= x <= 1:
+        raise ValueError("expected a finite value in [0, 1]")
+    return float(x)
+
+
+@dataclass(frozen=True, slots=True)
+class Alignment:
+    """Smaller residual is better. Cosine is signed. Nearest is a zero-based row."""
+
+    residual: float
+    cosine: float
+    nearest: int
+
+    def accepts(self, *, max_residual: float, min_cosine: float) -> bool:
+        """Apply caller-calibrated cutoffs. Passing is not proof of factuality."""
+        radius, threshold = _unit(max_residual), _unit(min_cosine)
+        return self.residual <= radius and self.cosine >= threshold
+
+
+class Evidence:
+    """Fit an uncentered truncated SVD to normalized passage vectors once."""
+
+    __slots__ = ("_space", "_dim")
+
+    def __init__(
+        self, vectors: Sequence[Sequence[float]], *, rank: int | None = None, rtol: float = 1e-10
+    ):
+        if not 1 <= len(vectors) <= 128:
+            raise ValueError("expected 1 to 128 passages")
+        d = len(vectors[0])
+        if not 1 <= d <= 8192 or any(len(v) != d for v in vectors):
+            raise ValueError("expected a rectangular matrix with 1 to 8192 columns")
+        k = len(vectors) if rank is None else _uint("rank", rank)
+        self._space = _native.Subspace(vectors, k, rtol)
+        self._dim = d
+
+    @property
+    def rank(self) -> int:
+        return self._space.rank
+
+    @property
+    def retained(self) -> float:
+        """Fraction of squared singular values kept after truncation."""
+        return self._space.retained
+
+    def score(self, vector: Sequence[float]) -> Alignment:
+        if len(vector) != self._dim:
+            raise ValueError("query and evidence must use the same dimension")
+        return Alignment(*self._space.score(vector))
+
+
+@dataclass(frozen=True, slots=True)
+class Reservation:
+    action: Literal["continue", "retry", "stop"]
+    reason: str
+    mean: float
+    std: float
+    reliability: float
+    steps: int
+    remaining: int
+
+
+class Guard:
+    """One instance per episode. Only 'continue' authorizes the proposed spend."""
+
+    __slots__ = ("_tracker",)
+
+    def __init__(
+        self,
+        *,
+        budget: int,
+        max_steps: int = 32,
+        repeats: int = 3,
+        max_retries: int = 1,
+        process: float = 0.01,
+        noise: float = 0.04,
+        min_signal: float = 0.5,
+        max_std: float = 0.4,
+        min_reliability: float = 0.0,
+    ):
+        self._tracker = _native.Tracker(
+            _unit(process),
+            _unit(noise),
+            _unit(min_signal),
+            _unit(max_std),
+            _unit(min_reliability),
+            _uint("max_steps", max_steps),
+            _uint("budget", budget),
+            _uint("max_retries", max_retries),
+            _uint("repeats", repeats),
+        )
+
+    def reserve(
+        self, key: str, *, cost: int, signal: float | None, outcome: bool | None = None
+    ) -> Reservation:
+        """Supply a stable action/state key and optionally one new outcome from a previous call."""
+        if not isinstance(key, str) or len(key) > 256:
+            raise ValueError("expected a short string key")
+        if outcome is not None and type(outcome) is not bool:
+            raise ValueError("outcome must be bool or None")
+        if signal is not None:
+            signal = _unit(signal)
+        return Reservation(*self._tracker.step(key, _uint("cost", cost), signal, outcome))
+
+
+@dataclass(frozen=True, slots=True)
+class Offer:
+    """Caller-supplied per-request profile. Use one integer cost unit throughout."""
+
+    cost: int
+    latency_us: int
+    quality: float
+
+    def _encode(self) -> tuple[int, int, int]:
+        return (
+            _uint("cost", self.cost),
+            _uint("latency_us", self.latency_us),
+            round(_unit(self.quality) * 1_000_000),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class Plan:
+    choices: tuple[str, ...]
+    cost: int
+    expected_successes: float
+    fractional_bound: float
+
+
+def route(
+    pairs: Sequence[tuple[Offer, Offer]],
+    *,
+    budget: int,
+    deadline_us: int,
+    min_quality: float = 0.0,
+) -> Plan:
+    """Select one of (small, large) per request, maximizing summed quality under a shared cap."""
+    if not 1 <= len(pairs) <= 4096:
+        raise ValueError("expected 1 to 4096 request pairs")
+    rows = [(a._encode(), b._encode()) for a, b in pairs]
+    flags, cost, utility, bound = _native.allocate(
+        rows,
+        _uint("budget", budget),
+        _uint("deadline_us", deadline_us),
+        round(_unit(min_quality) * 1_000_000),
+    )
+    return Plan(tuple("large" if x else "small" for x in flags), cost, utility / 1e6, bound / 1e6)
+
+
+@dataclass(frozen=True, slots=True)
+class Selection:
+    indices: tuple[int, ...]
+    tokens: int
+
+
+def select(
+    scores: Sequence[float], lengths: Sequence[int], *, gap: float, budget: int
+) -> Selection:
+    """Take a stable, descending prefix within gap of the best score and token budget."""
+    _uint("budget", budget)
+    if len(scores) != len(lengths) or not 1 <= len(scores) <= 4096:
+        raise ValueError("expected 1 to 4096 aligned scores and lengths")
+    counts = [_uint("tokens", n) for n in lengths]
+    indices, used = _native.prune(scores, counts, gap, budget)
+    return Selection(tuple(indices), used)
+
+
+def verify_quotes(
+    sources: Sequence[str],
+    claims: Sequence[tuple[int, str]],
+) -> tuple[str, ...] | None:
+    """Require each proposed quote to match one complete trusted unit after NFC.
+
+    Return original evidence in claim order or None for an empty/mismatched answer.
+    Scope sources to authorized public units before calling this helper.
+    """
+    if isinstance(sources, (str, bytes)) or len(sources) > 4096 or len(claims) > 128:
+        raise ValueError("invalid source or claim collection")
+    if not len(claims):
+        return None
+    checked = []
+    for claim in claims:
+        if not isinstance(claim, (tuple, list)) or len(claim) != 2:
+            return None
+        i, quote = claim
+        if type(i) is not int or not 0 <= i < len(sources):
+            return None
+        source = sources[i]
+        if not isinstance(quote, str) or not isinstance(source, str):
+            return None
+        if max(len(quote), len(source)) > 16384 or not quote.strip():
+            return None
+        if unicodedata.normalize("NFC", quote) != unicodedata.normalize("NFC", source):
+            return None
+        checked.append(source)
+    return tuple(checked)
+
+
+@dataclass(frozen=True, slots=True)
+class GapFit:
+    gap: float
+    hits: int
+    misses: int
+
+
+def calibrate_gap(
+    examples: Sequence[tuple[Sequence[float], int | None]],
+) -> GapFit:
+    """Smallest gap retaining each observed gold hit, before enforcing a token cap.
+
+    Each item contains a score list and its gold index. Use None if the
+    retriever missed the labeled passage. Fit on calibration questions only.
+    """
+    hits = misses = 0
+    gap = 0.0
+    for scores, gold in examples:
+        if not 1 <= len(scores) <= 4096:
+            raise ValueError("expected 1 to 4096 candidate scores")
+        values = [float(x) for x in scores]
+        if not all(map(math.isfinite, values)):
+            raise ValueError("non-finite score")
+        if gold is None:
+            misses += 1
+            continue
+        if type(gold) is not int or not 0 <= gold < len(values):
+            raise ValueError("invalid gold index")
+        gap = max(gap, max(values) - values[gold])
+        hits += 1
+    if not hits or not math.isfinite(gap):
+        raise ValueError("no finite gap supported by calibration hits")
+    return GapFit(gap, hits, misses)

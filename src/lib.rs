@@ -1,0 +1,126 @@
+#![forbid(unsafe_code)]
+pub mod context;
+pub mod geometry;
+pub mod monitor;
+pub mod routing;
+#[cfg(feature = "pyo3")]
+mod bindings {
+    use super::{geometry, monitor, routing};
+
+    use geometry::Space;
+    use monitor::{Config, Monitor};
+    use pyo3::{exceptions::PyValueError, prelude::*};
+
+    #[pyclass(frozen, module = "evidroute._native")]
+    struct Subspace(Space);
+
+    #[pymethods]
+    impl Subspace {
+        #[new]
+        fn new(py: Python<'_>, docs: Vec<Vec<f64>>, rank: usize, rtol: f64) -> PyResult<Self> {
+            py.detach(move || Space::fit(docs, rank, rtol))
+                .map(Self)
+                .map_err(PyValueError::new_err)
+        }
+        #[getter]
+        fn rank(&self) -> usize {
+            self.0.rank()
+        }
+        #[getter]
+        fn retained(&self) -> f64 {
+            self.0.retained
+        }
+        fn score(&self, x: Vec<f64>) -> PyResult<(f64, f64, usize)> {
+            let s = self.0.score(x).map_err(PyValueError::new_err)?;
+            Ok((s.residual, s.cosine, s.nearest))
+        }
+    }
+
+    #[pyclass(module = "evidroute._native")]
+    struct Tracker(Monitor);
+    type Update = (&'static str, &'static str, f64, f64, f64, u64, u64);
+
+    #[pymethods]
+    impl Tracker {
+        #[new]
+        #[allow(clippy::too_many_arguments)]
+        fn new(
+            process: f64,
+            noise: f64,
+            threshold: f64,
+            max_std: f64,
+            min_reliability: f64,
+            max_steps: u64,
+            budget: u64,
+            max_retries: u32,
+            repeats: usize,
+        ) -> PyResult<Self> {
+            Monitor::new(Config {
+                process,
+                noise,
+                threshold,
+                max_std,
+                min_reliability,
+                max_steps,
+                budget,
+                max_retries,
+                repeats,
+            })
+            .map(Self)
+            .map_err(PyValueError::new_err)
+        }
+        fn step(
+            &mut self,
+            key: String,
+            cost: u64,
+            signal: Option<f64>,
+            outcome: Option<bool>,
+        ) -> PyResult<Update> {
+            let s = self
+                .0
+                .step(key, signal, outcome, cost)
+                .map_err(PyValueError::new_err)?;
+            Ok((
+                s.action,
+                s.reason,
+                s.mean,
+                s.std,
+                s.reliability,
+                s.steps,
+                s.remaining,
+            ))
+        }
+    }
+
+    #[pyfunction]
+    fn allocate(
+        py: Python<'_>,
+        rows: Vec<routing::Pair>,
+        budget: u64,
+        deadline: u64,
+        floor: u32,
+    ) -> PyResult<(Vec<bool>, u64, u64, f64)> {
+        let p = py
+            .detach(move || routing::plan(&rows, budget, deadline, floor))
+            .map_err(PyValueError::new_err)?;
+        Ok((p.large, p.cost, p.utility, p.upper))
+    }
+
+    #[pyfunction]
+    fn prune(
+        scores: Vec<f64>,
+        lengths: Vec<u64>,
+        gap: f64,
+        budget: u64,
+    ) -> PyResult<(Vec<usize>, u64)> {
+        super::context::select(&scores, &lengths, gap, budget).map_err(PyValueError::new_err)
+    }
+    #[pymodule]
+    fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
+        m.add_function(wrap_pyfunction!(prune, m)?)?;
+        m.add_class::<Subspace>()?;
+        m.add_class::<Tracker>()?;
+        m.add_function(wrap_pyfunction!(allocate, m)?)?;
+        Ok(())
+    }
+}

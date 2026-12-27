@@ -1,0 +1,44 @@
+{
+  "calibration_queries": 160,
+  "calibration_hits": 158,
+  "test_queries": 80,
+  "test_articles": 16,
+  "support": {
+    "cosine": {
+      "threshold": 0.835838965,
+      "accept_with_source": 56,
+      "reject_without_source": 67
+    },
+    "projection": {
+      "threshold": 0.535431382,
+      "accept_with_source": 44,
+      "reject_without_source": 68
+    },
+    "mean": {
+      "threshold": 0.682117647,
+      "accept_with_source": 57,
+      "reject_without_source": 63
+    }
+  },
+  "context_gap": 0.03075022362944535,
+  "context": {
+    "top5": {
+      "hits": 79,
+      "tokens": 92035,
+      "passages": 400,
+      "saved_pct": 0.0
+    },
+    "calibrated": {
+      "hits": 79,
+      "tokens": 31946,
+      "passages": 143,
+      "saved_pct": 65.29
+    },
+    "best_only": {
+      "hits": 75,
+      "tokens": 17353,
+      "passages": 80,
+      "saved_pct": 81.15
+    }
+  }
+}
