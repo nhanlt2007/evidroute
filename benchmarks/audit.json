@@ -1,0 +1,42 @@
+{
+  "threshold": 0.9041790521700261,
+  "calibration": {
+    "queries": 160,
+    "top5_tokens": 172959,
+    "whole_policy_tokens": 38740,
+    "excerpt_tokens": 30374,
+    "source_hits": 157,
+    "complete_gold_passages": 117,
+    "valid_labels": 160,
+    "span_hits": 156,
+    "accepted_with_source": 130,
+    "rejected_without_source": 148,
+    "saved_pct": 82.44
+  },
+  "original": {
+    "queries": 80,
+    "top5_tokens": 92035,
+    "whole_policy_tokens": 19347,
+    "excerpt_tokens": 14397,
+    "source_hits": 80,
+    "complete_gold_passages": 57,
+    "valid_labels": 80,
+    "span_hits": 80,
+    "accepted_with_source": 71,
+    "rejected_without_source": 74,
+    "saved_pct": 84.36
+  },
+  "additional": {
+    "queries": 294,
+    "top5_tokens": 341365,
+    "whole_policy_tokens": 75562,
+    "excerpt_tokens": 55312,
+    "source_hits": 292,
+    "complete_gold_passages": 191,
+    "valid_labels": 294,
+    "span_hits": 284,
+    "accepted_with_source": 251,
+    "rejected_without_source": 267,
+    "saved_pct": 83.8
+  }
+}

@@ -10,9 +10,28 @@ context = select([0.92, 0.90, 0.61], [120, 90, 320], gap=0.04, budget=256)
 print(context.indices, context.tokens)  # (0, 1) 210
 ```
 
-![On 80 Vietnamese questions, top five used 92,035 tokens with 79 source hits. The fitted gap used 31,946 with 79 hits. Best only used 17,353 with 75 hits.](benchmarks/context.svg)
+![XQuAD-vi, 80 development questions. Hybrid excerpts saved 84.36% of passage tokens and kept all 80 labeled answer spans.](benchmarks/context.svg)
 
-On **80 held-out Vietnamese XQuAD questions**, a gap fitted on 160 other questions cut passage tokens by **65.29%** while keeping all 79 annotated passages found in the top five. Taking the highest score alone saved **81.15%** and lost four hits. This measures retrieved text only. Answer accuracy, generation costs and total prompt size remain unmeasured.
+On the **original 80 Vietnamese XQuAD queries**, hybrid excerpts retained the annotated answer at its original position in the correct document **80/80** times. The selected text used **14,397 tokens instead of 92,035**. This set informed development. An additional 294 questions from the same articles achieved **284/294 answer spans retained** and **83.80% fewer passage tokens**. Neither run measures generated answers or the entire prompt.
+
+## Retrieve beyond the initial top five
+
+```python
+from evidroute import PassageIndex
+
+docs = ["Vé ngày giá 30.000 đồng.", "Ga mở cửa lúc 5 giờ."]
+index = PassageIndex(docs)
+# Supply cosines in index.passages and index.sentences order.
+ranking = index.rank("Giá vé ngày?", [0.88, 0.42], [0.92, 0.51])
+spans = index.extract(ranking, [10, 8])
+assert [docs[x.source][x.start:x.end] for x in spans] == [docs[0]]
+```
+
+Index all authorized passages and their sentences once. For each query supply both sets of scores from your encoder. The scorer combines paragraph similarity, sentence similarity and IDF-weighted term coverage. It keeps the strongest sentences and their predecessors for context. Always use the original strings when resolving offsets.
+
+The initial top five missed a source ranked 12th. On this same split, forwarding all hybrid candidate paragraphs used 19,347 tokens, saving 78.98%. Extracting relevant sentences raised savings to **84.36%**. In 57 cases the complete annotated paragraph survived. In the other 23 a verbatim excerpt contained the entire answer span.
+
+In a separate missing-source experiment, thresholding `ranking.support(candidate_ids)` rejected **74/80** negative sets and accepted **71/80** positive sets. The cosine baseline scored 67/80 and 56/80 respectively. Calibrate on your own positive and negative sets. The gate is optional and was evaluated separately from extraction. [Methods, limitations and raw counts](benchmarks/README.md#hybrid-excerpt-audit).
 
 ## Run locally
 
@@ -115,7 +134,7 @@ Single-threaded release wheel, macOS arm64, CPython 3.12.16. Warm runs include t
 
 EvidRoute giúp chọn đoạn văn cho RAG, kiểm tra trích dẫn, chặn vòng lặp và phân bổ ngân sách giữa hai mô hình. Chạy `python examples/agent.py` sau khi cài đặt để xem ví dụ về giá vé. Nếu trích dẫn sửa giá từ 200.000 thành 20.000 đồng, chương trình trả về “Không đủ bằng chứng.”
 
-Kết quả tiết kiệm 65,29% chỉ tính token của các đoạn văn trên bộ thử tiếng Việt. Khi áp dụng cho dữ liệu mới, hãy dùng `calibrate_gap` trên tập hiệu chỉnh riêng rồi đo lại trên các câu chưa dùng để chọn ngưỡng.
+Bản 0.2 giữ nguyên vị trí đáp án của 80/80 câu đã dùng khi phát triển và giảm 84,36% token phần văn bản. Với 294 câu bổ sung từ cùng các bài viết, kết quả là 284/294 và 83,80%. Khi áp dụng cho dữ liệu mới, hãy dùng `calibrate_gap` trên tập hiệu chỉnh riêng rồi đo lại trên các câu chưa dùng để chọn ngưỡng.
 
 ## Development
 

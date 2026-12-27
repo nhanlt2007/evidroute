@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 import torch
+from evidroute.passages import split_passages
 from transformers import AutoModel, AutoTokenizer
 
 REV = "d128750597153bb5987e10b1c3493a34e5a4502a"
@@ -22,13 +23,14 @@ def main():
     raw = args.dataset.read_bytes()
     if hashlib.sha256(raw).hexdigest() != DIGEST:
         raise ValueError("Expected the pinned XQuAD-vi file")
-    docs, queries, articles = [], [], []
+    docs, queries, articles, extra = [], [], [], []
     for i, article in enumerate(json.loads(raw)["data"]):
         for p in article["paragraphs"]:
             docs.append(p["context"])
             selected = min(p["qas"], key=lambda q: hashlib.sha256(q["id"].encode()).digest())
             queries.append(selected["question"])
             articles.append(i)
+            extra.extend(q["question"] for q in p["qas"] if q["id"] != selected["id"])
     assert len(set(docs)) == len(queries) == 240 and len(set(articles)) == 48
     torch.set_num_threads(3)
     tok = AutoTokenizer.from_pretrained(
@@ -55,12 +57,19 @@ def main():
         return torch.cat(out).numpy()
 
     counts = [len(tok.encode(p, add_special_tokens=False)) for p in docs]
+    spans = split_passages(docs)
+    texts = [docs[x.source][x.start : x.end] for x in spans]
+    print(len(spans), len(extra), flush=True)
     np.savez(
         args.output,
         docs=encode(["passage: " + p for p in docs]),
         queries=encode(["query: " + q for q in queries]),
         articles=articles,
         counts=counts,
+        sentences=encode(["passage: " + p for p in texts]),
+        positions=[(x.source, x.start, x.end) for x in spans],
+        sentence_counts=[len(tok.encode(p, add_special_tokens=False)) for p in texts],
+        extra_queries=encode(["query: " + q for q in extra]),
     )
 
 

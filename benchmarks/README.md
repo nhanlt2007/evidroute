@@ -50,3 +50,28 @@ To refresh the graphic, save the replay output to `benchmarks/replay.json` and r
 ## Timing
 
 Run `python benchmarks/latency.py` on a release build. The script uses a fixed seed, 50 warm-ups per operation, a monotonic nanosecond timer and nearest-rank p95. [Recorded samples and summaries](latency.json) list the repetition count, median and p95 in microseconds. The timed region excludes Python startup, downloads, embedding generation, tokenization and LLM inference. The 64-request routing case has a shared budget of 192 units. A different distribution of costs changes the dynamic programming workload.
+
+## Hybrid excerpt audit
+
+[Raw counts](audit.json) · [Audit script](audit.py) · [Public API](../python/evidroute/passages.py)
+
+Rebuild features with the current embedding script. In the same environment, run the following commands.
+
+```sh
+python benchmarks/audit.py .cache/xquad.vi.json .cache/vi.npz
+python benchmarks/figure.py
+```
+
+The original 80 test queries became a **development set** after errors were inspected. The remaining 294 questions on these same 16 articles were scored after choosing the policy. They share passages and are not independent evidence of performance in other domains. The index has 240 paragraphs and 1,160 sentence units. The new approach spends more preprocessing time, memory and similarity computations than paragraph retrieval alone. No answer text, source labels or annotated positions enter the ranking or selection code.
+
+- Score each sentence with 0.75 times paragraph cosine, 0.25 times sentence cosine and 0.10 times query term coverage weighted by log((1 + sentence count)/(1 + sentence frequency)). Rank each paragraph by its best sentence. Additional embeddings are prepared with the same encoder and prefixes.
+- Retain up to five paragraphs within 0.02 of the maximum. Keep a single unambiguous passage intact if at most 256 tokens. Otherwise retain the two strongest sentences and each immediate predecessor, deduplicated in original order. Return full text if every sentence survived. The 256 threshold is a selection rule and does not cap total tokens.
+- Count the selected original units with the same tokenizer as the top-five baseline. Context delimiters, metadata, instructions and output are excluded. Count a span hit only when one returned span in the correct passage contains an entire validated reference answer at its original offsets. The metric cannot establish sufficient context, entailment or generated answer correctness.
+
+| Set | Annotated source | Full answer span | Text tokens | Top-five tokens | Saved |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Calibration | 157/160 | 156/160 | 30,374 | 172,959 | 82.44% |
+| Original development set | 80/80 | 80/80 | 14,397 | 92,035 | 84.36% |
+| Additional questions | 292/294 | 284/294 | 55,312 | 341,365 | 83.80% |
+
+For the separate missing-source test, use the original paired five-source sets above. Score each set by its best hybrid score plus half the lead over second place. Fit the cutoff using only the 160 calibration pairs. On the original 80 pairs the gate accepted 71 positives and incorrectly accepted six negatives (90.63% balanced accuracy). On the 294 additional pairs it accepted 251 positives and incorrectly accepted 27 negatives. These are retrieval checks. No LLM generated or graded an answer. A strict quote check remains available for verbatim output.

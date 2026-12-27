@@ -8,8 +8,12 @@ from dataclasses import dataclass
 from typing import Literal, Sequence
 
 from . import _native
+from .passages import PassageIndex, Ranking, Span
 
 __all__ = [
+    "PassageIndex",
+    "Ranking",
+    "Span",
     "Alignment",
     "Evidence",
     "GapFit",
