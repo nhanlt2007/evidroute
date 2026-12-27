@@ -17,7 +17,7 @@ def test_svd_against_numpy(shape, limit):
     e = Evidence(x, rank=limit)
     x = x / np.linalg.norm(x, axis=1, keepdims=True)
     _, s, v = np.linalg.svd(x, full_matrices=False)
-    k = min(limit or shape[0], np.sum(s > 1e-10 * s[0]))
+    k = min(limit or shape[0], np.sum(s > 1e-6 * s[0]))
     assert e.rank == k
     assert e.retained == pytest.approx(sum(s[:k] ** 2) / sum(s**2), abs=1e-11)
     for _ in range(5):
@@ -79,3 +79,103 @@ def test_verbatim_units_never_lose_negation_or_change_attribution():
 def test_malformed_quote_records_abstain():
     for bad in [None, 0, (0,), (0, "x", 1), {"id": 0, "text": "x"}]:
         assert verify_quotes(["x"], [(0, "x"), bad]) is None
+
+
+def test_truncating_near_duplicates_does_not_change_the_decision():
+    rows = [[-1.790463626597005, 0.8193855123499213], [-1.7904636265970086, 0.8193855123499203]]
+    x = [-0.9796572910959171, 0.2006778313681147]
+    model = Evidence(rows)
+    score = model.score(x)
+    assert model.rank == 1
+    assert score.residual == pytest.approx(0.22519028768051305, abs=2e-11)
+    assert not score.accepts(max_residual=0.2, min_cosine=0.6)
+
+
+@pytest.mark.parametrize("dtype", ["float32", "float64", ">f8"])
+def test_buffer_matches_list_for_strided_inputs(dtype):
+    rng = np.random.default_rng(71)
+    data = rng.normal(size=(7, 514)).astype(dtype)[:, ::2]
+    v = rng.normal(size=257).astype(dtype)[::-1]
+    expected = Evidence(data.tolist()).score(v.tolist())
+    assert Evidence(data).score(v) == expected
+    assert Evidence(np.asfortranarray(data)).score(v.copy()) == expected
+
+
+def test_default_truncates_unstable_direction_but_allows_explicit_retention():
+    rows = [[1, 0], [1, 1e-8]]
+    assert Evidence(rows).rank == 1
+    assert Evidence(rows, rtol=1e-10).rank == 2
+
+
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+def test_float_buffers_validate_shapes_and_nonfinite(dtype):
+    model = Evidence(np.eye(3, dtype=dtype))
+    for x in (np.zeros(3), np.full(3, np.nan), np.full(3, np.inf), np.ones((3, 1))):
+        with pytest.raises(ValueError):
+            model.score(x.astype(dtype))
+    with pytest.raises(ValueError):
+        Evidence(np.ones((2, 3, 1), dtype=dtype))
+
+
+def test_invalid_native_buffer_lengths():
+    from evidroute import _native
+
+    space = _native.Subspace([[1, 0]], 1, 1e-6)
+    for width in (0, 3, 4, 8, 9):
+        with pytest.raises(ValueError):
+            space.score_buffer(bytes(7), width)
+        with pytest.raises(ValueError):
+            _native.Subspace.from_buffer(bytes(7), 1, width, 1, 1e-6)
+    for n in (0, 129):
+        with pytest.raises(ValueError):
+            _native.Subspace.from_buffer(bytes(n * 8), 1, 8, 1, 1e-6)
+
+
+@pytest.mark.parametrize("rtol", [None, 1e-10])
+def test_near_duplicates_conditioned_reference(rtol):
+    # Same 320 cases as the audit. Default has a fixed tolerance. An opt-in
+    # near-null direction amplifies rounding errors in proportion to sigma_1 / sigma_k.
+    rng = np.random.default_rng(104)
+    for size in (2, 8, 128, 768):
+        for delta in (1e-8, 1e-10, 1e-12, 1e-14):
+            for _ in range(20):
+                docs = rng.normal(size=(2, size))
+                docs[1] = docs[0] + rng.normal(size=size) * delta
+                x = rng.normal(size=size)
+                x /= np.linalg.norm(x)
+                model = Evidence(docs) if rtol is None else Evidence(docs, rtol=rtol)
+                a = docs / np.linalg.norm(docs, axis=1, keepdims=True)
+                _, s, vt = np.linalg.svd(a, full_matrices=False)
+                basis = vt[s > (1e-6 if rtol is None else rtol) * s[0]]
+                assert model.rank == len(basis)
+                expected = np.linalg.norm(x - basis.T @ (basis @ x))
+                tol = (
+                    2e-11
+                    if rtol is None
+                    else max(2e-11, 8 * np.finfo(float).eps * s[0] / s[len(basis) - 1])
+                )
+                assert abs(model.score(x).residual - expected) < tol
+
+
+def test_citation_resolution_is_all_or_nothing():
+    from evidroute import resolve_citations
+
+    docs = ["One", "Two", " ", "x" * 16385, None]
+    assert resolve_citations(docs, [1, 0]) == ("Two", "One")
+    for bad in (
+        [],
+        [0, 0],
+        [0, 2],
+        [True],
+        [0, 3],
+        [4],
+        [0, -1],
+        ["0"],
+        [0, 0.0],
+        ["bad"],
+        [[0]],
+        "1",
+        None,
+        [0] * 129,
+    ):
+        assert resolve_citations(docs, bad) is None

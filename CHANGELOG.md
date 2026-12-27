@@ -1,0 +1,19 @@
+# Changelog
+
+## 0.3.0
+
+### Migration from 0.2
+
+- `Evidence` now uses `rtol=1e-6` by default. Nearly duplicate rows can produce a lower effective rank and a higher residual. Refit cached bases and recalibrate thresholds. Explicit `rtol=1e-10` restores the previous cutoff, with greater sensitivity to roundoff.
+- Call `rank` and `extract` on the same `PassageIndex` instance. A ranking from a different index now raises `ValueError` even if its shape matches. Build a new index when the corpus or source order changes.
+
+### Implementation
+
+- Rebuild retained directions with QR after singular value selection. Normalize extreme magnitudes with a scaled fallback and use independent SIMD accumulators for long vectors.
+- Pass compatible float32 and float64 buffers as checked snapshots to the Rust core. Python lists still work without NumPy.
+- Resolve zero-based citation IDs with `resolve_citations`. Empty, duplicate or invalid selections return `None`.
+- Add [paired quote checks, cached scoring comparisons and a separate source-selection study](benchmarks/README.md). Exercise numerical regressions and boundary inputs on Linux, macOS and Windows in CI.
+
+## 0.2.0
+
+Introduced hybrid passage ranking, sentence excerpts and a [Vietnamese retrieval audit](benchmarks/README.md#hybrid-excerpt-audit).

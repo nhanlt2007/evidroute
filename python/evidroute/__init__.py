@@ -26,6 +26,7 @@ __all__ = [
     "route",
     "select",
     "verify_quotes",
+    "resolve_citations",
 ]
 
 
@@ -55,20 +56,43 @@ class Alignment:
         return self.residual <= radius and self.cosine >= threshold
 
 
+def _view(data, ndim):
+    if type(data) in (list, tuple):
+        return None
+    try:
+        view = memoryview(data)
+    except TypeError:
+        return None
+    if view.ndim != ndim:
+        raise ValueError("wrong number of embedding dimensions")
+    if (view.format, view.itemsize) in (("d", 8), ("f", 4)):
+        return view
+    return None
+
+
 class Evidence:
     """Fit an uncentered truncated SVD to normalized passage vectors once."""
 
     __slots__ = ("_space", "_dim")
 
     def __init__(
-        self, vectors: Sequence[Sequence[float]], *, rank: int | None = None, rtol: float = 1e-10
+        self, vectors: Sequence[Sequence[float]], *, rank: int | None = None, rtol: float = 1e-6
     ):
         if not 1 <= len(vectors) <= 128:
             raise ValueError("expected 1 to 128 passages")
+        k = len(vectors) if rank is None else _uint("rank", rank)
+        view = _view(vectors, 2)
+        if view is not None:
+            self._dim = view.shape[1]
+            if not 1 <= self._dim <= 8192:
+                raise ValueError("expected 1 to 8192 columns")
+            self._space = _native.Subspace.from_buffer(
+                view.tobytes(), self._dim, view.itemsize, k, rtol
+            )
+            return
         d = len(vectors[0])
         if not 1 <= d <= 8192 or any(len(v) != d for v in vectors):
             raise ValueError("expected a rectangular matrix with 1 to 8192 columns")
-        k = len(vectors) if rank is None else _uint("rank", rank)
         self._space = _native.Subspace(vectors, k, rtol)
         self._dim = d
 
@@ -84,6 +108,9 @@ class Evidence:
     def score(self, vector: Sequence[float]) -> Alignment:
         if len(vector) != self._dim:
             raise ValueError("query and evidence must use the same dimension")
+        view = _view(vector, 1)
+        if view is not None:
+            return Alignment(*self._space.score_buffer(view.tobytes(), view.itemsize))
         return Alignment(*self._space.score(vector))
 
 
@@ -267,3 +294,26 @@ def calibrate_gap(
     if not hits or not math.isfinite(gap):
         raise ValueError("no finite gap supported by calibration hits")
     return GapFit(gap, hits, misses)
+
+
+def resolve_citations(sources: Sequence[str], indices: Sequence[int]) -> tuple[str, ...] | None:
+    """Resolve a model's JSON array of IDs against the exact, authorized prompt order.
+
+    Reject the entire response on duplicates, invalid indices or empty units.
+    Return only source text. Callers remain responsible for relevance and authorization.
+    """
+    if not isinstance(indices, (list, tuple)) or not 1 <= len(indices) <= 128:
+        return None
+    if isinstance(sources, (str, bytes)) or not 1 <= len(sources) <= 4096:
+        return None
+    used = set()
+    result = []
+    for i in indices:
+        if type(i) is not int or not 0 <= i < len(sources) or i in used:
+            return None
+        source = sources[i]
+        if not isinstance(source, str) or len(source) > 16384 or not source.strip():
+            return None
+        used.add(i)
+        result.append(source)
+    return tuple(result)

@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +49,7 @@ def _terms(text):
 class Ranking:
     scores: tuple[float, ...]
     sentences: tuple[float, ...]
+    _index: object | None = field(default=None, repr=False, compare=False)
 
     def support(self, candidates):
         """Best hybrid score plus half its margin. Calibrate before thresholding."""
@@ -65,12 +66,27 @@ class Ranking:
 class PassageIndex:
     """Build once for a fixed corpus. Supply its document and sentence cosines per query."""
 
+    __slots__ = ("_identity", "_passages", "_spans", "_sentences", "_groups", "_postings")
+
+    @property
+    def passages(self):
+        return self._passages
+
+    @property
+    def spans(self):
+        return self._spans
+
+    @property
+    def sentences(self):
+        return self._sentences
+
     def __init__(self, passages):
         if isinstance(passages, (str, bytes)) or not 1 <= len(passages) <= 4096:
             raise ValueError("expected 1..4096 passages")
-        self.passages = tuple(passages)
-        self.spans = tuple(split_passages(self.passages))
-        self.sentences = tuple(self.passages[x.source][x.start : x.end] for x in self.spans)
+        self._identity = object()
+        self._passages = tuple(passages)
+        self._spans = tuple(split_passages(self.passages))
+        self._sentences = tuple(self.passages[x.source][x.start : x.end] for x in self.spans)
         self._postings = {}
         self._groups = [[] for _ in self.passages]
         for k, (item, text) in enumerate(zip(self.spans, self.sentences, strict=True)):
@@ -101,12 +117,15 @@ class PassageIndex:
             + 0.1 * overlap[k] / (total or 1.0)
             for k, item in enumerate(self.spans)
         )
-        return Ranking(tuple(max(values[k] for k in group) for group in self._groups), values)
+        return Ranking(
+            tuple(max(values[k] for k in group) for group in self._groups), values, self._identity
+        )
 
     def extract(self, ranking: Ranking, lengths, *, gap=0.02, full_limit=256) -> tuple[Span, ...]:
         """Keep up to five close sources. Retain a predecessor to resolve references."""
         if (
-            len(lengths) != len(self.passages)
+            ranking._index is not self._identity
+            or len(lengths) != len(self.passages)
             or len(ranking.scores) != len(lengths)
             or len(ranking.sentences) != len(self.spans)
         ):

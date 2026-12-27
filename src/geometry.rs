@@ -8,11 +8,19 @@ pub const MAX_DIM: usize = 8192;
 
 #[inline]
 fn dot(a: &[f64], b: &[f64]) -> f64 {
-    debug_assert_eq!(a.len(), b.len());
     let (a4, ar) = a.as_chunks::<4>();
     let (b4, br) = b.as_chunks::<4>();
-    let mut acc = f64x4::splat(0.);
-    for (&x, &y) in a4.iter().zip(b4) {
+    let (blocks_a, tail_a) = a4.as_chunks::<4>();
+    let (blocks_b, tail_b) = b4.as_chunks::<4>();
+    // Independent accumulators reduce the dependency chain on long rows.
+    let mut partial = [f64x4::splat(0.); 4];
+    for (x, y) in blocks_a.iter().zip(blocks_b) {
+        for lane in 0..4 {
+            partial[lane] += f64x4::from_array(x[lane]) * f64x4::from_array(y[lane]);
+        }
+    }
+    let mut acc = (partial[0] + partial[1]) + (partial[2] + partial[3]);
+    for (&x, &y) in tail_a.iter().zip(tail_b) {
         acc += f64x4::from_array(x) * f64x4::from_array(y);
     }
     ar.iter()
@@ -23,6 +31,16 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
 fn unit(mut v: Vec<f64>, d: usize) -> Result<Vec<f64>> {
     if v.len() != d || d == 0 || d > MAX_DIM {
         return Err("invalid embedding dimension");
+    }
+    // Fast path when the squared norm is representable. Retry with scaling for
+    // subnormals and overflow. Non-finite inputs cannot enter this fast path.
+    let sq = dot(&v, &v);
+    if sq.is_normal() && sq > 0. {
+        let factor = 1. / sq.sqrt();
+        for x in &mut v {
+            *x *= factor;
+        }
+        return Ok(v);
     }
     if !v.iter().all(|x| x.is_finite()) {
         return Err("non-finite embedding");
@@ -70,15 +88,34 @@ impl Space {
             .map(|v| unit(v, dim))
             .collect::<Result<Vec<_>>>()?;
         let matrix = DMatrix::from_iterator(dim, docs.len(), docs.iter().flatten().copied());
-        // Thin left singular vectors of [doc_1, ..., doc_n]. Never form a d-by-d projector.
-        let svd = SVD::try_new(matrix, true, false, f64::EPSILON * 5., 4096)
+        // Recover the retained span from the original columns. Accumulating U
+        // directly can mix a discarded near-null direction into the projection.
+        let svd = SVD::try_new(matrix.clone(), false, true, f64::EPSILON * 5., 4096)
             .ok_or("SVD did not converge")?;
-        let u = svd.u.ok_or("missing basis")?;
+        let vt = svd.v_t.ok_or("missing right singular vectors")?;
         let s = svd.singular_values;
         let threshold = s[0] * rtol.max(dim.max(docs.len()) as f64 * f64::EPSILON);
         let rank = s.iter().take(limit).take_while(|&&x| x > threshold).count();
-        if rank == 0 || !s.iter().chain(u.iter()).all(|x| x.is_finite()) {
+        if rank == 0 || rank > vt.nrows() || !s.iter().chain(vt.iter()).all(|x| x.is_finite()) {
             return Err("unstable decomposition");
+        }
+        let span = if rank == docs.len() {
+            matrix
+        } else {
+            matrix * vt.rows(0, rank).transpose()
+        };
+        let qr = span.qr();
+        if qr
+            .r()
+            .diagonal()
+            .iter()
+            .any(|x| !x.is_finite() || x.abs() < threshold * 0.5)
+        {
+            return Err("dependent retained directions");
+        }
+        let u = qr.q();
+        if !u.iter().all(|x| x.is_finite()) {
+            return Err("unstable orthogonal basis");
         }
         let basis = (0..rank).map(|i| u.column(i).as_slice().to_vec()).collect();
         let retained =
@@ -88,6 +125,9 @@ impl Space {
             basis,
             retained,
         })
+    }
+    pub fn dimension(&self) -> usize {
+        self.docs[0].len()
     }
     pub fn rank(&self) -> usize {
         self.basis.len()

@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![deny(clippy::panic, clippy::expect_used)]
 pub mod context;
 pub mod geometry;
 pub mod monitor;
@@ -11,6 +12,28 @@ mod bindings {
     use monitor::{Config, Monitor};
     use pyo3::{exceptions::PyValueError, prelude::*};
 
+    // Snapshots of native-endian float buffers. No pointer casts or borrowed
+    // mutable arrays cross the Python boundary. Validate lengths before decoding.
+    fn decode(data: &[u8], width: usize) -> PyResult<Vec<f64>> {
+        match width {
+            8 if data.len().is_multiple_of(8) => Ok(data
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .copied()
+                .map(f64::from_ne_bytes)
+                .collect()),
+            4 if data.len().is_multiple_of(4) => Ok(data
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .copied()
+                .map(|b| f64::from(f32::from_ne_bytes(b)))
+                .collect()),
+            _ => Err(PyValueError::new_err("invalid float buffer")),
+        }
+    }
+
     #[pyclass(frozen, module = "evidroute._native")]
     struct Subspace(Space);
 
@@ -21,6 +44,35 @@ mod bindings {
             py.detach(move || Space::fit(docs, rank, rtol))
                 .map(Self)
                 .map_err(PyValueError::new_err)
+        }
+        #[staticmethod]
+        fn from_buffer(
+            py: Python<'_>,
+            data: &[u8],
+            d: usize,
+            width: usize,
+            rank: usize,
+            rtol: f64,
+        ) -> PyResult<Self> {
+            if !(1..=geometry::MAX_DIM).contains(&d)
+                || !matches!(width, 4 | 8)
+                || data.is_empty()
+                || !data.len().is_multiple_of(d * width)
+                || data.len() > geometry::MAX_DOCS * d * width
+            {
+                return Err(PyValueError::new_err("invalid embedding buffer shape"));
+            }
+            let rows = data
+                .chunks_exact(d * width)
+                .map(|row| decode(row, width))
+                .collect::<PyResult<Vec<_>>>()?;
+            Self::new(py, rows, rank, rtol)
+        }
+        fn score_buffer(&self, data: &[u8], width: usize) -> PyResult<(f64, f64, usize)> {
+            if !matches!(width, 4 | 8) || data.len() != width * self.0.dimension() {
+                return Err(PyValueError::new_err("wrong query buffer length"));
+            }
+            self.score(decode(data, width)?)
         }
         #[getter]
         fn rank(&self) -> usize {

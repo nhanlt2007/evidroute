@@ -1,8 +1,8 @@
 # Security and operational limits
 
-EvidRoute runs in the caller's process. The runtime has no network client, credential handling, telemetry or model downloads. The optional benchmark preparation uses local model files. Installing build tools and downloading benchmark assets are separate steps.
+EvidRoute runs in the caller's process. The runtime has no network client, credential handling, telemetry or model downloads. Optional benchmark preparation uses pinned local model files. Only the explicitly requested `--local-qwen` studies send test data over loopback HTTP to a separate service. Verify that service and its logging settings first. Installing build tools and downloading benchmark assets are separate steps.
 
-- Authenticate and authorize access to sources before retrieval. Restrict quotes to the selected, authorized set. Preserve source IDs for display. Treat returned text as untrusted data and escape it for your UI.
+- Authenticate and authorize access to sources before retrieval. Use separate indices per access scope. A ranking is bound to its index instance to catch ordering mistakes. That check cannot enforce user permissions. Restrict quotes and citation IDs to the selected, authorized set in the exact prompt order. Preserve source IDs for display. Treat returned text as untrusted data and escape it for your UI.
 - Require a separate policy for tool access and human approval for sensitive actions. Embedding similarity cannot detect all false claims, prompt injection, stale content or missing evidence. A quote check establishes text equality only.
 - Use a single owner per guard. Only dispatch after `continue`. Reserve an upper bound on actual cost and enforce provider limits independently. An in-memory guard does not persist across restarts or coordinate processes. Missing or inaccurate telemetry can undermine its decisions.
 - Reject oversized payloads before decoding, limit concurrency and set timeouts in the host. PyO3 converts Python objects before Rust validation. Native extensions run in process. Use the documented Python API and plain data, never untrusted Python objects.
@@ -17,6 +17,10 @@ EvidRoute runs in the caller's process. The runtime has no network client, crede
 | Routing | 1–4096 pairs, 8 million DP cells after cost scaling |
 
 Use nonnegative integer costs in one unit. Costs and budgets fit in unsigned 64-bit integers. Guard budgets and step caps must be positive. Guard process and observation variances are each in [1e-12, 1]. Input data, profiles, thresholds and episode state are the application owner's responsibility.
+
+## Installation
+
+There is no official PyPI release. Build from a reviewed commit of [the source repository](https://github.com/nhanlt2007/evidroute) with `maturin build --release --locked`. Keep build tools up to date and keep test and benchmark dependencies outside production environments.
 
 ## Reporting
 

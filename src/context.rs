@@ -13,7 +13,11 @@ pub fn select(
         return Err("expected finite scores, a finite nonnegative gap and positive token counts");
     }
     let mut indices: Vec<usize> = (0..scores.len()).collect();
-    indices.sort_by(|&l, &r| scores[r].partial_cmp(&scores[l]).expect("finite scores"));
+    indices.sort_by(|&l, &r| {
+        scores[r]
+            .partial_cmp(&scores[l])
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
     let mut used = 0;
     let best = scores[indices[0]];
     let mut count = 0;

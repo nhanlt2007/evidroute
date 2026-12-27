@@ -11,3 +11,9 @@ dist/
 *.npy
 *.npz
 .cache/
+*.whl
+*.log
+*.key
+*.pem
+.DS_Store
+.coverage

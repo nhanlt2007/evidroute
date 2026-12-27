@@ -1,0 +1,22 @@
+{
+  "platform": "Darwin",
+  "arch": "arm64",
+  "python": "3.12.14",
+  "pairs": 24,
+  "minh_chung_qwen": {
+    "calls": 48,
+    "median_us": 119591.2295,
+    "p95_us": 124558.25,
+    "correct": 48,
+    "invalid": 0,
+    "repeat_agreement": 24
+  },
+  "evidroute": {
+    "calls": 48,
+    "median_us": 0.4585,
+    "p95_us": 0.875,
+    "correct": 48,
+    "invalid": 0,
+    "repeat_agreement": 24
+  }
+}

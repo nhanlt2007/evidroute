@@ -1,6 +1,6 @@
 [package]
 name = "evidroute"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "Local evidence geometry, agent monitoring and budget-constrained routing"
 license = "MIT"

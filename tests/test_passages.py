@@ -45,3 +45,23 @@ def test_ties_and_invalid_inputs():
         p.extract(r, [2, 0])
     with pytest.raises(ValueError):
         PassageIndex([" "])
+
+
+def test_equal_shape_does_not_imply_matching_index():
+    first = PassageIndex(["Price", "Date"])
+    second = PassageIndex(["Date", "Price"])
+    rank = first.rank("Price", [1, 0], [1, 0])
+    with pytest.raises(ValueError, match="index mismatch"):
+        second.extract(rank, [1, 1])
+
+
+def test_ranking_cannot_be_reused_on_rebuilt_corpus():
+    corpus = ["A", "B"]
+    original = PassageIndex(corpus)
+    result = original.rank("A", [1, 0], [1, 0])
+    corpus.reverse()
+    with pytest.raises(AttributeError):
+        original.passages = tuple(corpus)
+    assert original.passages == ("A", "B")
+    with pytest.raises(ValueError, match="index mismatch"):
+        PassageIndex(["A", "B"]).extract(result, [1, 1])

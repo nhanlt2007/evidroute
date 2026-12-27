@@ -1,0 +1,44 @@
+{
+  "platform": "Darwin",
+  "arch": "arm64",
+  "python": "3.12.14",
+  "numpy": "2.5.5",
+  "evidroute": "0.3.0",
+  "max_abs_error": 3.3306690738754696e-16,
+  "timings": {
+    "list": {
+      "evidroute": {
+        "n": 5000,
+        "median_us": 4.834,
+        "p95_us": 5.0,
+        "baseline_over_rust": 1.0
+      },
+      "numpy": {
+        "n": 5000,
+        "median_us": 14.625,
+        "p95_us": 15.584,
+        "baseline_over_rust": 3.0254
+      },
+      "python": {
+        "n": 512,
+        "median_us": 245.5,
+        "p95_us": 264.375,
+        "baseline_over_rust": 50.7861
+      }
+    },
+    "ndarray": {
+      "evidroute": {
+        "n": 5000,
+        "median_us": 2.542,
+        "p95_us": 2.667,
+        "baseline_over_rust": 1.0
+      },
+      "numpy": {
+        "n": 5000,
+        "median_us": 5.084,
+        "p95_us": 5.458,
+        "baseline_over_rust": 2.0
+      }
+    }
+  }
+}

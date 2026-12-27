@@ -8,8 +8,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.10", "3.12"]
-    runs-on: ubuntu-latest
+        include:
+          - {os: ubuntu-latest, python: "3.10"}
+          - {os: ubuntu-latest, python: "3.12"}
+          - {os: macos-latest, python: "3.12"}
+          - {os: windows-latest, python: "3.12"}
+    runs-on: ${{ matrix.os }}
+    env:
+      PIP_ONLY_BINARY: ":all:"
+      PYTHONUTF8: "1"
+      OPENBLAS_NUM_THREADS: "1"
+    defaults:
+      run:
+        shell: bash
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
@@ -22,7 +33,8 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt --component clippy
           rustup default stable
-          python -m pip install maturin==1.17.1 pytest==8.4.2 numpy==2.2.6 ruff==0.17.8
+          python -m pip install --upgrade pip==26.3.1
+          python -m pip install maturin==1.17.1 pytest==9.2.0 numpy==2.2.6 ruff==0.17.8
       - name: Rust core and bindings
         run: |
           cargo fmt --check
@@ -34,5 +46,8 @@ jobs:
           ruff format --check python tests benchmarks examples
           maturin build --release --locked -i python
           python -m pip install --no-index target/wheels/*.whl
+          python -m pip check
           python -m pytest -q
           python examples/agent.py
+          python benchmarks/stress.py
+          python benchmarks/compare.py

@@ -75,3 +75,66 @@ The original 80 test queries became a **development set** after errors were insp
 | Additional questions | 292/294 | 284/294 | 55,312 | 341,365 | 83.80% |
 
 For the separate missing-source test, use the original paired five-source sets above. Score each set by its best hybrid score plus half the lead over second place. Fit the cutoff using only the 160 calibration pairs. On the original 80 pairs the gate accepted 71 positives and incorrectly accepted six negatives (90.63% balanced accuracy). On the 294 additional pairs it accepted 251 positives and incorrectly accepted 27 negatives. These are retrieval checks. No LLM generated or graded an answer. A strict quote check remains available for verbatim output.
+
+## Cached scoring vs. NumPy
+
+[Script](compare.py) · [Results](compare.json) · [Other operations](latency.json)
+
+```sh
+python -m pip install numpy==2.5.5
+export VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+python benchmarks/compare.py
+python benchmarks/latency.py
+python benchmarks/stress.py
+```
+
+The release build ran on macOS arm64 with CPython 3.12.14. The scoring comparison uses seed 2027, eight 768-dimensional passages and 64 rotating queries. Each implementation reuses a fitted basis, normalizes a query, computes the projection residual and returns the nearest index and signed cosine. The script checks index agreement and absolute errors before timing. Array inputs are float64. List timing includes conversion where needed. Each path gets 64 warm-ups.
+
+| Input | Implementation | Calls | Median (µs) | p95 (µs) |
+| --- | --- | ---: | ---: | ---: |
+| Array | EvidRoute | 5,000 | 2.542 | 2.667 |
+| Array | NumPy | 5,000 | 5.084 | 5.458 |
+| List | EvidRoute | 5,000 | 4.834 | 5.000 |
+| List | NumPy | 5,000 | 14.625 | 15.584 |
+| List | Python | 512 | 245.500 | 264.375 |
+
+Single-query timings include the Python call boundary. Batch operations, BLAS implementations and different input sizes may change the ordering. [Stress tests](stress.py) run five child processes. They fit the 128 × 8,192 boundary and require early rejection of 10,000 × 1,000 inputs before decomposition.
+
+## Exact quote checks
+
+[Script](judge.py) · [Paired results](judge.json)
+
+```sh
+python benchmarks/judge.py
+python benchmarks/judge.py --local-qwen
+```
+
+The first command runs only the in-process Python helper. The second also uses an existing LM Studio server at `127.0.0.1:1234` with Qwen3.5-9B loaded as `minh-chung-qwen`. Both optional model scripts use temperature zero, reasoning off, no integrations and `store=false`. Use a trusted local server and check its logging policy.
+
+Each of 12 synthetic English and Vietnamese units has an exact match and a one-digit alteration. Inputs are already in NFC. After one warm-up per method, two fixed-order passes yield 48 decisions. The timer covers request creation, loopback HTTP, inference and parsing for Qwen, or the local call for `verify_quotes`. Both methods got 48/48 correct. Repeat agreement describes these runs only. No external API billed either method. Hardware, electricity and server costs were unmeasured. This task tests string fidelity only.
+
+## Source selection under missing evidence
+
+[Script](transfer.py) · [Copy](transfer-copy.json) · [IDs](transfer-ids.json) · [Five full sources](transfer-five.json)
+
+Use the E5 installation above and the pinned [Minh Chứng RAG](https://github.com/nhanlt2007/minh-chung-rag/tree/38fd20defa379b6780cb654dd153ccce5a78aacc) files. The script checks both SHA-256 digests. Omit `--local-qwen` for retrieval counts alone.
+
+```sh
+mkdir -p .cache
+base=https://raw.githubusercontent.com/nhanlt2007/minh-chung-rag/38fd20defa379b6780cb654dd153ccce5a78aacc
+curl -fL "$base/docs/corpus.json" -o .cache/corpus.json
+curl -fL "$base/reports/challenge.json" -o .cache/challenge.json
+for mode in copy ids five; do
+    HF_HUB_OFFLINE=1 python benchmarks/transfer.py .cache --mode "$mode" --local-qwen
+done
+```
+
+This study uses 43 Vietnamese ML notes, 16 answerable questions and eight unsupported questions from another project by the same author. The model either copies full excerpts or returns indices into an ordered source list. For IDs the library returns the original text. Success requires an exact reference set and all expected substrings in released text.
+
+| Model task | All references retrieved | Released on answerable | Exact references + anchors | Released on unsupported |
+| --- | ---: | ---: | ---: | ---: |
+| Copy excerpts | 14/16 | 0/16 | 0/16 | 0/8 |
+| Select excerpt IDs | 14/16 | 15/16 | 13/16 | 2/8 |
+| Select IDs from five full sources | 16/16 | 14/16 | 13/16 | 2/8 |
+
+In copy mode the model abstained on four answerable questions and verification blocked the other 12. Index selection improves coverage but permits irrelevant selections. The evaluation measures source choice and anchor coverage. It cannot establish entailment, generalization to other domains or resistance to prompt injection.

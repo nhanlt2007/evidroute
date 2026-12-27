@@ -1,0 +1,12 @@
+{
+  "all_sources_retrieved": 14,
+  "answerable": 16,
+  "documents": 43,
+  "negative_abstention": 6,
+  "negative_released": 2,
+  "positive_abstention": 1,
+  "positive_released": 15,
+  "queries": 24,
+  "released_with_exact_refs_and_anchors": 13,
+  "unsupported": 8
+}
