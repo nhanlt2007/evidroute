@@ -31,10 +31,12 @@ To exercise the three interfaces with local test doubles and real SDK classes on
 
 ```sh
 python examples/quickstart_demo.py
-python -m pip install '.[demo]'
+python -m pip install -r examples/demo-requirements.txt '.[demo]'
 python examples/app.py
 ```
 
+The optional web stack builds a [pinned Pillow security fix](../SECURITY.md#optional-components) from source. Install a C compiler, zlib and JPEG development headers first. Use a separate Python 3.12 environment.
+
 Try “Day ticket price?” and “Student discount on monthly pass?”. The fixed word vectors make the decision inspectable. This fixture has no LLM and no financial or travel data feed.
 
-For a [Gradio Space](https://huggingface.co/docs/hub/spaces-sdks-gradio), extract the Linux CI artifact named `transit-desk`, then unpack `evidroute-space.zip` into a new Space repository. It includes the Linux wheel, text-only app, SDK metadata and local dependency entry. To build that ZIP on Linux x86_64, use `python examples/space.py target/wheels/evidroute-1.0.0-*.whl evidroute-space.zip`. Private prompts must stay out of public demos.
+For a [Gradio Space](https://huggingface.co/docs/hub/spaces-sdks-gradio), extract the Linux CI artifact named `transit-desk`, then unpack `evidroute-space.zip` into a new Space repository. It includes the Linux wheel, text-only app, SDK metadata and local dependency entry. To build that ZIP on Linux x86_64, use `python examples/space.py target/wheels/evidroute-1.1.0-*.whl evidroute-space.zip`. Private prompts must stay out of public demos.

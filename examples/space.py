@@ -29,7 +29,11 @@ def package(wheel, output):
         z.write(Path(__file__).with_name("app.py"), "app.py")
         z.write(wheel, wheel.name)
         z.writestr("README.md", CARD)
-        z.writestr("requirements.txt", f"./{wheel.name}\n")
+        requirements = (
+            Path(__file__).with_name("demo-requirements.txt").read_text(encoding="utf-8")
+        )
+        z.writestr("packages.txt", "libjpeg-dev\nzlib1g-dev\n")
+        z.writestr("requirements.txt", f"./{wheel.name}\n" + requirements)
 
 
 if __name__ == "__main__":

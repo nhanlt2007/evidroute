@@ -2,6 +2,29 @@
 
 [Quickstart](../README.md) · [Tiếng Việt](#tiếng-việt) · [Limits](../SECURITY.md)
 
+## Select two sources
+
+Use this opt-in policy when an English question needs two documents. Pass exactly five authorized notes with distinct titles. Keep the result in the original candidate order.
+
+```python
+from evidroute import select_pair
+
+notes = [
+    "Grace Hopper\nGrace Hopper was born in New York City.",
+    "New York City\nNew York City is in New York State.",
+    "Sydney\nSydney is in Australia.",
+    "Pizza\nItalian dish.",
+    "Nepal\nHimalayas.",
+]
+decision = select_pair("Which state contains the birthplace of Grace Hopper?", notes)
+assert decision.indices == (0, 1)
+assert select_pair("Which physicist received the Nobel Prize in 1921?", notes).abstain
+```
+
+Stop before calling your generator if `decision.abstain` is true. Otherwise `decision.indices` contains two zero-based positions. Verify the resulting claims against those notes. A link between titles can be incidental.
+
+The policy scores ten unordered pairs. It compares the largest score to 1,000 unsupported calibration maxima using `p = (1 + count(null >= best)) / 1001`. It rejects ties, `p > alpha` and selections with no non-stopword query overlap. The default `alpha=0.015` was chosen on validation data. The p-value describes the null ranking and does not estimate answer correctness. Use a separate evaluation before deploying to another domain. See the [training and evaluation protocol](../benchmarks/README.md#two-source-text-selector).
+
 ## Calibrate abstention
 
 ```python

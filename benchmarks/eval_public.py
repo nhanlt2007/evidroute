@@ -17,14 +17,25 @@ def digest(value):
     return hashlib.sha256(value.encode()).digest()
 
 
-def sample(path):
+TRAIN_DATA = "76d3bb3048a7cc73c1958107c0c5872a00d7e7d00c105b81e92f6769e7822e68"
+
+
+EXTRA_DATA = "713661628434fbb19fff7392e2e321e4ed107e3c7c7784d0690946e5f722763f"
+
+
+def sample(path, count=CAL + TEST, *, split="validation", exclude=()):
     import pyarrow.parquet as pq
 
-    if path.stat().st_size > 40_000_000 or hashlib.sha256(path.read_bytes()).hexdigest() != DATA:
-        raise ValueError("expected the pinned HotpotQA distractor validation split")
+    limit = 200_000_000 if split != "validation" else 40_000_000
+    digest_expected = {"validation": DATA, "training": TRAIN_DATA, "extra": EXTRA_DATA}[split]
+    if (
+        path.stat().st_size > limit
+        or hashlib.sha256(path.read_bytes()).hexdigest() != digest_expected
+    ):
+        raise ValueError("expected the pinned HotpotQA distractor split")
     table = pq.read_table(path, columns=["id", "question", "supporting_facts", "context"])
     order = sorted(range(len(table)), key=lambda i: digest(table["id"][i].as_py()))
-    seen = set()
+    seen = set(exclude)
     rows = []
     for i in order:
         r = table.slice(i, 1).to_pylist()[0]
@@ -42,7 +53,7 @@ def sample(path):
         seen.update(titles[k] for k in chosen)
         docs = [titles[k] + "\n" + " ".join(context["sentences"][k]) for k in chosen]
         rows.append((r["question"], docs))
-        if len(rows) == CAL + TEST:
+        if len(rows) == count:
             return rows
     raise ValueError("too few disjoint cases")
 

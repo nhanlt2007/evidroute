@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.0
+
+- Add the opt-in `select_pair` English two-hop selector, its numeric model, training recipe and separate held-out evaluation.
+- Reuse a QR transform on well-conditioned spans and score four rows per SIMD tile. Add the same shortcut to the NumPy comparison.
+- Pin the optional Gradio demo to a patched Pillow source archive and reject older builds.
+
 ## 1.0.0
 
 - Add an opt-in Rust split conformal guard, an energy floor, explicit NoEvidence decisions and ordered SIMD/Rayon batch scoring. Existing single-vector calls still return alignment scores without gating.

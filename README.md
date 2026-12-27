@@ -13,18 +13,25 @@
 
 ## The problem vs. EvidRoute
 
-A retrieval system can always return its closest match, even when the right article is missing. We tested that failure mode by removing both annotated sources for each of 120 HotpotQA questions, then restoring them for a paired check.
+A retriever can always give you its nearest match. What happens when **both** documents needed to answer a question are missing?
+
+EvidRoute 1.1 adds [`select_pair`](docs/api.md#select-two-sources), a local text ranker for two-hop English questions. On **2,000 held-out HotpotQA questions**, it recovered **3,764 of 4,000** required titles and refused **1,973 of 2,000** paired requests with both sources removed. It sent **84.00% fewer passage tokens** across the two pools.
+
+### Same 120 questions, different policies
 
 | Policy | Refused without sources | Released with sources | Citation precision | Citation recall | Median |
 | :-- | --: | --: | --: | --: | --: |
-| RAG · all five | 0/120 | 120/120 | 20.00% | 100.00% | 2.96 µs |
-| BGE · top two | 0/120 | 120/120 | 44.38% | 88.75% | 142.08 ms |
-| BGE + null calibration | 113/120 | 82/120 | 83.15% | 61.67% | 142.10 ms |
-| **EvidRoute 1.0** | **118/120** | **21/120** | 76.09% | 14.58% | **34.08 µs** |
+| RAG · all five | 0/120 | 120/120 | 20.00% | 100.00% | 4.33 µs |
+| BGE · top two | 0/120 | 120/120 | 44.38% | 88.75% | 138.72 ms |
+| BGE + null calibration | 113/120 | 82/120 | 83.15% | 61.67% | 138.75 ms |
+| EvidRoute · geometry | 118/120 | 21/120 | 76.09% | 14.58% | 34.08 µs |
+| **EvidRoute · text pairs** | **118/120** | **114/120** | **96.12%** | **92.92%** | **970.17 µs** |
 
-**The trade-off is coverage.** The local guard withheld 99 supported cases and let two unsupported cases through. It cut context tokens by 97.27% across both pools, largely by abstaining. Evaluate recall on your own data before enabling automatic refusal.
+**Scope matters.** The 120 questions helped tune the text policy. On all 5,357 validation questions, recall was 91.47% and refusal was 98.36%. A 400-question slice reached 97.75% refusal. These are title-selection metrics on five-candidate pools with both or neither source present. Answer correctness and cases missing just one source remain untested.
 
-[Protocol and counters](benchmarks/README.md#public-evaluation) · E5 embeddings were cached. BGE includes neural inference. The test measures title selection, with no answer generation. On macOS arm64, [1,024 queries against 32 cached vectors](benchmarks/RESULTS.md#batch-scoring) took **1.50 ms** in Rust vs **3.19 ms** in vectorized NumPy, a **2.12×** speedup.
+[Protocol and counters](benchmarks/README.md#two-source-text-selector) · Embedding methods use cached E5 vectors. BGE includes inference. The text policy parses full passages and scores ten candidate pairs. Existing `ConformalGuard` users keep the original geometry behavior.
+
+**Batch geometry on macOS arm64.** [1,024 queries against 32 cached vectors](benchmarks/RESULTS.md#batch-scoring) took 823.21 µs in Rust, 3,063.92 µs in vectorized NumPy and 491.29 µs in NumPy with a cached QR transform. Rust achieved **3.72×** over the direct vectorized baseline. Optimized NumPy was fastest.
 
 For a simpler task, skip the judge entirely. In a [paired exact-quote test](benchmarks/judge.json), local Qwen3.5-9B over HTTP and in-process Python equality each got **48/48** correct. Median latency was **119.59 ms** and **0.46 µs** respectively. Both had zero external API charges. Local compute still costs money.
 
@@ -64,6 +71,7 @@ authorized notes + your embeddings
         verify_quotes  ----> original source text or abstain
 ```
 
+- **Two-source selection.** For questions that need two sources, call `select_pair` on five titled notes before generation. It scores complementary evidence and can return an empty selection. [Try the example](docs/api.md#select-two-sources).
 - **Projection and abstention.** The Rust core checks energy inside the evidence span and the signed nearest cosine. At α = 0.05, release requires an unusually strong match relative to unsupported calibration examples. The statistical bound relies on exchangeability.
 - **Trajectory monitoring.** A Kalman filter smooths noisy observations. A separate cycle check and hard spending limit can stop a repeated action.
 - **Budgeted routing.** A convex relaxation bounds achievable quality. Dynamic programming then assigns one of two model offers per request under the budget and deadlines.

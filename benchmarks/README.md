@@ -32,6 +32,38 @@ Use `--device cpu` or `--device cuda` on other hosts. Check the reported environ
 **Timing.** Use a monotonic nanosecond clock and nearest-rank p50/p99 for 240 measured decisions. Exclude model loading, embedding, calibration, token counting and generation. BGE includes pair tokenization, forward pass, host synchronization and ranking after warm-up. Rust includes the Python boundary, fitting, guard and conditional ranking. The batch test is separate. Both the vectorized and per-row NumPy implementations use cached orthogonal bases and check agreement with Rust at absolute tolerance 1e-10. Execution times depend on machine load and hardware.
 
 
+## Two-source text selector
+
+[Training](train_pairs.py) · [Evaluation](eval_pairs.py) · [Aggregate counts](pairs.json) · [Model](../python/evidroute/pair_model.json)
+
+The selector processes **full English titles and passages**. It scores all ten unordered pairs with a 170-tree histogram gradient boosting model. Symmetric features capture term coverage, bigrams, capitalized names, local term rarity and links between titles and passages. No IDs, corpus positions or gold labels enter inference. A tied best score or no content-word overlap with the question blocks release. It uses a different input and supervision budget from the E5 and BGE baselines.
+
+1. Apply the digest order and within-split title exclusions above. Reserve all 5,357 validation questions. Exclude their selected titles from shard 0 of the training split.
+2. Use the first 1,000 eligible questions from shard 0 for null calibration and the next 11,000 for fitting. Each fitting question yields 20 pairs across its two pools. Exactly one pair contains both gold titles. The packaged JSON holds only numeric trees, a base score and sorted calibration maxima.
+3. Compare the best score to the null maxima. Choose α = 0.015 after examining validation results at 0.010, 0.012, 0.015, 0.017, 0.020 and 0.025. The original 120 and diagnostic 400 are validation slices [80, 200) and [2580, 2980). Their scores are development measurements.
+4. Freeze the model and threshold. Take 2,000 questions from training shard 1, excluding titles from all prior pools. This is a held-out subset of the training split, not the official test set. After the first run (3,766 hits), a separate unrelated-question example motivated the content-word check. Replaying the same subset with that check produced 3,764 hits and unchanged refusal counts. The final replay reuses this holdout.
+5. Report paired counts and warmed wall-clock times including text processing. Refusal divides refused negative pools by question count. Recall divides hits by twice that count. Precision includes all selected titles on both pools. Full pairs count positive pools where both titles were selected. Measure untruncated passage tokens using the same E5 tokenizer. These tests do not establish a minimum refusal rate for future queries.
+
+Use the Python 3.12 public benchmark environment and model cache above. From the repository root, rebuild with the pinned scikit-learn version because the exporter reads its internal tree arrays. The exporter checks sampled predictions against scikit-learn. Inference needs only the installed wheel.
+
+```sh
+python -m pip install '.[public-bench]' scikit-learn==1.10.0 scipy==1.18.1 joblib==1.6.0 threadpoolctl==3.8.0
+base=https://huggingface.co/datasets/hotpotqa/hotpot_qa/resolve/1908d6afbbead072334abe2965f91bd2709910ab/distractor
+curl -fL "$base/train-00000-of-00002.parquet" -o .cache/train.parquet
+curl -fL "$base/train-00001-of-00002.parquet" -o .cache/extra.parquet
+export HF_HUB_OFFLINE=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+python benchmarks/train_pairs.py .cache/train.parquet .cache/hotpot.parquet .cache/rebuilt.json
+cmp .cache/rebuilt.json python/evidroute/pair_model.json
+python benchmarks/eval_pairs.py .cache/hotpot.parquet --train .cache/train.parquet --extra .cache/extra.parquet > .cache/pairs.json
+```
+
+Inspect counts in `.cache/pairs.json` before replacing `benchmarks/pairs.json`. The public report reads that separate artifact when rendered. Timing varies across runs. No raw dataset or downloaded model belongs in Git.
+
+### Batch comparison
+
+The seeded workload compares complete Python return values. Rust uses eight Rayon threads. NumPy uses the single-thread settings above. The direct vectorized baseline reconstructs the projection. The optimized NumPy reference uses the same cached inverse triangular factor as Rust on these well-conditioned inputs. Rust also validates inputs and switches to direct residual evaluation near the span. The four implementations must agree within 1e-10. The batch measures geometry only and excludes the text selector.
+
+
 ## Vietnamese passage retrieval
 
 [Aggregate results](replay.json) · [Embedding preparation](embed.py) · [Scoring script](replay.py)

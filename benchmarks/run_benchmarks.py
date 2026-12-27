@@ -86,7 +86,13 @@ def evaluate(cases):
         record("RAG · all five", base, (time.perf_counter_ns() - start) / 1e3, gold, lengths)
         start = time.perf_counter_ns()
         predicted = select(q, d, guard)
-        record("EvidRoute", predicted, (time.perf_counter_ns() - start) / 1e3, gold, lengths)
+        record(
+            "EvidRoute · geometry",
+            predicted,
+            (time.perf_counter_ns() - start) / 1e3,
+            gold,
+            lengths,
+        )
         if neural:
             start = time.perf_counter_ns()
             top = np.argsort(-logits, kind="stable")[:2].tolist()
@@ -134,7 +140,7 @@ def report(rows, speed, device):
             f"| {name} | {pct(r['rejected'], TEST)} | {r['answerable_released']}/{TEST} | {pct(r['hits'], r['cited'])} | {pct(r['hits'], r['required'])} | {pct(r['total'] - r['used'], r['total'])} | {r['p50']} | {r['p99']} |"
         )
     if live:
-        ratio = rows["BGE · top two"]["p50"] / rows["EvidRoute"]["p50"]
+        ratio = rows["BGE · top two"]["p50"] / rows["EvidRoute · geometry"]["p50"]
         out += [
             "",
             f"BGE median time / EvidRoute median time = **{ratio:.2f}×**. E5 vectors are cached for all policies. BGE adds pair tokenization and cross-encoder inference on {device.upper()}. EvidRoute includes fitting the five-vector basis and applying the guard.",
@@ -143,6 +149,20 @@ def report(rows, speed, device):
             "",
             "[Protocol](README.md#public-evaluation) · [Counts and environment](results.json)",
         ]
+        out += [
+            "",
+            "## Two-source text selector",
+            "",
+            "Separate run from [pairs.json](pairs.json). Five English title/body passages per pool. Validation includes the original and diagnostic subsets and informed the choice of α = 0.015. Independent questions come from a separate shard after threshold selection. P50 and P99 include parsing and scoring, excluding the first model load.",
+            "",
+            "| Pool | Refusal | Precision | Recall | Both sources | Context saved | P50 µs | P99 µs |",
+            "| :-- | --: | --: | --: | --: | --: | --: | --: |",
+        ]
+        for name, r in json.loads((HERE / "pairs.json").read_text(encoding="utf8")).items():
+            n = r["queries"]
+            out.append(
+                f"| {name} | {pct(r['refused'], n)} | {pct(r['hits'], r['cited'])} | {pct(r['hits'], 2 * n)} | {r['full_pairs']}/{n} | {pct(r['total'] - r['used'], r['total'])} | {r['p50_us']} | {r['p99_us']} |"
+            )
     else:
         out += [
             "",
@@ -157,7 +177,7 @@ def report(rows, speed, device):
         "| Implementation | P50 µs | P99 µs | P50 / Rust |",
         "| :-- | --: | --: | --: |",
     ]
-    for key in ("numpy_loop", "numpy_batch", "rust"):
+    for key in ("numpy_loop", "numpy_batch", "numpy_qr", "rust"):
         p, t = speed[key]
         out.append(f"| {key} | {p} | {t} | {p / speed['rust'][0]:.2f}× |")
     return "\n".join(out) + "\n"

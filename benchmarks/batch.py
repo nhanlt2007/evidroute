@@ -45,6 +45,24 @@ def batch():
             )
         )
 
+    transform = np.linalg.inv(np.linalg.qr(docs.T, mode="r"))
+
+    def numpy_qr():
+        # Same well-conditioned QR shortcut as Rust on this seeded workload.
+        cos = queries @ docs.T
+        cos /= np.sqrt(np.einsum("ij,ij->i", queries, queries))[:, None]
+        best = cos.argmax(axis=1)
+        coordinates = cos @ transform
+        residual = np.sqrt(np.maximum(0, 1 - np.einsum("ij,ij->i", coordinates, coordinates)))
+        return list(
+            zip(
+                residual.tolist(),
+                cos[np.arange(len(queries)), best].tolist(),
+                best.tolist(),
+                strict=True,
+            )
+        )
+
     def scalar():
         out = []
         for row in queries:
@@ -57,12 +75,13 @@ def batch():
     def rust():
         return space.score_batch(queries)
 
-    for ref in (scalar(), vectorized()):
+    for ref in (scalar(), vectorized(), numpy_qr()):
         np.testing.assert_allclose(rust(), ref, rtol=0, atol=1e-10)
     return dict(
         rayon_threads=os.getenv("RAYON_NUM_THREADS", "auto"),
         numpy_loop=measure(scalar),
         numpy_batch=measure(vectorized),
+        numpy_qr=measure(numpy_qr),
         rust=measure(rust),
     )
 

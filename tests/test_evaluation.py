@@ -32,7 +32,7 @@ def test_perfect_separation_and_counts(runner):
         2 * runner.TEST,
     )
     assert base["used"] == base["total"]
-    for key in ("EvidRoute", "BGE + null calibration"):
+    for key in ("EvidRoute · geometry", "BGE + null calibration"):
         r = rows[key]
         assert r["answerable_released"] == r["rejected"] == runner.TEST
         assert r["hits"] == r["required"] == r["cited"] == 2 * runner.TEST
@@ -41,7 +41,7 @@ def test_perfect_separation_and_counts(runner):
 
 def test_seeded_fallback_does_not_substitute_for_public_results(runner, monkeypatch):
     rows = runner.evaluate(runner.offline())
-    assert set(rows) == {"RAG · all five", "EvidRoute"}
+    assert set(rows) == {"RAG · all five", "EvidRoute · geometry"}
     monkeypatch.setattr(sys, "argv", ["eval", "--write"])
     with pytest.raises(SystemExit):
         runner.main()

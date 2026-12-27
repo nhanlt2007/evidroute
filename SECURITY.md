@@ -10,6 +10,7 @@ EvidRoute runs in the caller's process. The runtime has no network client, crede
 
 | Operation | Limit |
 | --- | --- |
+| Text pair selection | 5 distinct titled notes up to 16,384 characters each, question up to 4,096 characters |
 | Evidence | 1–128 finite nonzero vectors, dimensions 1–8192 |
 | Context selection | 1–4096 positive token counts and finite scores per query |
 | Quotes | 4096 source units, 128 claims, 16,384 characters per checked unit |
@@ -26,7 +27,9 @@ There is no official PyPI release. Build from a reviewed commit of [the source r
 
 The conformal guard tests a fixed statistical null. It can miss unsupported queries and reject legitimate ones. The [calibration assumptions](docs/api.md#calibrate-abstention) and [public benchmark](benchmarks/RESULTS.md) describe those limits. Never let a model supply its own embeddings or calibration labels.
 
-The adapter examples use synchronous client calls. Keep credentials out of inputs, restrict forwarded arguments and validate model output independently. The Gradio extra installs a separate web stack. The tested dependency set included Pillow 13.0.0, flagged by [GHSA-rr9w-vmjp-9cg9](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9). The text-only demo has no image inputs and never invokes ImageMath. Keep the demo isolated and review dependency advisories before hosting.
+The adapter examples use synchronous client calls. Keep credentials out of inputs, restrict forwarded arguments and validate model output independently. The text selector loads only a bundled numeric JSON ensemble. It cannot authorize sources or establish entailment. Treat retrieved text as untrusted even after selection.
+
+The optional web demo pins an [upstream Pillow fix](https://github.com/python-pillow/Pillow/commit/f1d7ae17507a9131ee5f7599dd045a6ef4d40e08) by commit and SHA-256 in [demo-requirements.txt](examples/demo-requirements.txt). The demo rejects older versions at startup. Use this development snapshot in an isolated environment until a patched stable wheel is available. Pillow 13.0.0 was flagged by [GHSA-rr9w-vmjp-9cg9](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9). The text-only demo has no image inputs and never invokes ImageMath. Keep the demo isolated and review dependency advisories before hosting.
 
 ## Reporting
 

@@ -179,3 +179,28 @@ def test_citation_resolution_is_all_or_nothing():
         [0] * 129,
     ):
         assert resolve_citations(docs, bad) is None
+
+
+@pytest.mark.parametrize("kind", ["dense", "dependent", "ill_conditioned"])
+def test_tiled_projection_matches_direct_svd(kind):
+    from dataclasses import astuple
+
+    rng = np.random.default_rng(409)
+    docs = rng.normal(size=(32, 768))
+    if kind != "dense":
+        docs[1] = docs[0] + (1e-4 if kind == "ill_conditioned" else 0) * docs[1]
+    space = Evidence(docs)
+    x = rng.normal(size=(1027, 768))
+    x[0] = docs[0]
+    x[4] = docs[5] + 1e-9 * x[4]
+    actual = space.score_batch(x)
+    assert actual == [astuple(space.score(row)) for row in x]
+    unit = docs / np.linalg.norm(docs, axis=1, keepdims=True)
+    basis, s, _ = np.linalg.svd(unit.T, full_matrices=False)
+    basis = basis[:, s > 1e-6 * s[0]]
+    x /= np.linalg.norm(x, axis=1, keepdims=True)
+    ref = np.linalg.norm(x - (x @ basis) @ basis.T, axis=1)
+    np.testing.assert_allclose(np.array(actual)[:, 0], ref, rtol=0, atol=1e-10)
+    x[6, 0] = np.nan
+    with pytest.raises(ValueError):
+        space.score_batch(x)

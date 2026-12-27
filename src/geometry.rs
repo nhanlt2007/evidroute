@@ -66,6 +66,7 @@ pub struct Space {
     docs: Vec<Vec<f64>>,
     basis: Vec<Vec<f64>>,
     pub retained: f64,
+    inverse_columns: Option<Vec<Vec<f64>>>,
 }
 
 #[derive(Debug)]
@@ -114,6 +115,21 @@ impl Space {
         {
             return Err("dependent retained directions");
         }
+        // Full rank, well-conditioned, tall A = QR: reuse A^T x (cosines)
+        // to obtain Q^T x via R^{-T}. Keep the direct path for unstable spans.
+        let inverse_columns = if rank == docs.len() && dim >= 4 * rank && s[0] <= 4.0 * s[rank - 1]
+        {
+            qr.r()
+                .try_inverse()
+                .filter(|r| r.iter().all(|x| x.is_finite()))
+                .map(|r| {
+                    (0..rank)
+                        .map(|i| r.column(i).as_slice()[..=i].to_vec())
+                        .collect()
+                })
+        } else {
+            None
+        };
         let u = qr.q();
         if !u.iter().all(|x| x.is_finite()) {
             return Err("unstable orthogonal basis");
@@ -123,6 +139,7 @@ impl Space {
             (s.iter().take(rank).map(|x| x * x).sum::<f64>() / s.norm_squared()).clamp(0., 1.);
         Ok(Self {
             docs,
+            inverse_columns,
             basis,
             retained,
         })
@@ -146,9 +163,56 @@ impl Space {
     }
     pub fn score(&self, vector: Vec<f64>) -> Result<Score> {
         let x = unit(vector, self.docs[0].len())?;
+        let mut cosines = [0.; MAX_DOCS];
+        for (value, doc) in cosines.iter_mut().zip(&self.docs) {
+            *value = dot(doc, &x);
+        }
+        Ok(self.finish(x, &cosines))
+    }
+
+    #[cfg(feature = "pyo3")]
+    pub(crate) fn score_tile(&self, rows: Vec<Vec<f64>>) -> Result<Vec<Score>> {
+        if rows.len() != 4 || self.dimension() < 128 || !self.dimension().is_multiple_of(16) {
+            return rows.into_iter().map(|row| self.score(row)).collect();
+        }
+        let rows: [Vec<f64>; 4] = rows
+            .into_iter()
+            .map(|row| unit(row, self.dimension()))
+            .collect::<Result<Vec<_>>>()?
+            .try_into()
+            .map_err(|_| "invalid tile size")?;
+        let mut dots = [[0.; MAX_DOCS]; 4];
+        for (j, doc) in self.docs.iter().enumerate() {
+            let mut sums = [[f64x4::splat(0.); 4]; 4];
+            let (chunks, tail) = doc.as_chunks::<16>();
+            let parts = rows.each_ref().map(|r| r.as_chunks::<16>());
+            for (i, chunk) in chunks.iter().enumerate() {
+                for (lane, block) in chunk.as_chunks::<4>().0.iter().enumerate() {
+                    let d = f64x4::from_array(*block);
+                    for k in 0..4 {
+                        sums[k][lane] +=
+                            d * f64x4::from_array(parts[k].0[i].as_chunks::<4>().0[lane]);
+                    }
+                }
+            }
+            for k in 0..4 {
+                let [a, b, c, d] = sums[k];
+                dots[k][j] = tail
+                    .iter()
+                    .zip(parts[k].1)
+                    .fold(((a + b) + (c + d)).reduce_add(), |acc, (u, v)| acc + u * v);
+            }
+        }
+        Ok(rows
+            .into_iter()
+            .zip(&dots)
+            .map(|(x, c)| self.finish(x, c))
+            .collect())
+    }
+
+    fn finish(&self, x: Vec<f64>, cosines: &[f64; MAX_DOCS]) -> Score {
         let (mut cosine, mut nearest) = (f64::NEG_INFINITY, 0);
-        for (i, d) in self.docs.iter().enumerate() {
-            let c = dot(d, &x);
+        for (i, &c) in cosines[..self.docs.len()].iter().enumerate() {
             if c > cosine {
                 cosine = c;
                 nearest = i;
@@ -156,7 +220,13 @@ impl Space {
         }
         // Pythagoras avoids a second matrix pass. Near the span, subtract
         // directly because 1 - ||U^T x||² suffers catastrophic cancellation.
-        let energy: f64 = self.basis.iter().map(|b| dot(b, &x).powi(2)).sum();
+        let energy: f64 = match &self.inverse_columns {
+            Some(cols) => cols
+                .iter()
+                .map(|col| dot(col, &cosines[..col.len()]).powi(2))
+                .sum(),
+            None => self.basis.iter().map(|b| dot(b, &x).powi(2)).sum(),
+        };
         let residual = if energy < 1.0 - 1e-6 {
             (1.0 - energy).sqrt()
         } else {
@@ -169,11 +239,11 @@ impl Space {
             }
             dot(&err, &err).sqrt().min(1.)
         };
-        Ok(Score {
+        Score {
             residual,
             cosine: cosine.clamp(-1., 1.),
             nearest,
-        })
+        }
     }
 }
 

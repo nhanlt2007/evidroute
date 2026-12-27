@@ -1,11 +1,16 @@
 """Gradio demo using fixed, public transit notes and a tiny local encoder."""
 
 import os
+from importlib.metadata import version
 
 os.environ.setdefault("GRADIO_ANALYTICS_ENABLED", "False")
 
 import gradio as gr
 from evidroute.demo import EXAMPLES, POLICY, SOURCES, inspect_question
+from packaging.version import Version
+
+if Version(version("pillow")) < Version("13.1.0.dev0"):
+    raise RuntimeError("Install the patched Pillow build in examples/demo-requirements.txt")
 
 
 def check(question):

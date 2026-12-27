@@ -1,0 +1,50 @@
+{
+  "original": {
+    "queries": 120,
+    "refused": 118,
+    "opened": 114,
+    "hits": 223,
+    "cited": 232,
+    "full_pairs": 109,
+    "used": 25313,
+    "total": 159620,
+    "p50_us": 970.167,
+    "p99_us": 1618.667
+  },
+  "validation": {
+    "queries": 5357,
+    "refused": 5269,
+    "opened": 4978,
+    "hits": 9800,
+    "cited": 10132,
+    "full_pairs": 4824,
+    "used": 1096812,
+    "total": 7287466,
+    "p50_us": 972.875,
+    "p99_us": 1418.875
+  },
+  "diagnostic_400": {
+    "queries": 400,
+    "refused": 391,
+    "opened": 367,
+    "hits": 722,
+    "cited": 752,
+    "full_pairs": 356,
+    "used": 82527,
+    "total": 559929,
+    "p50_us": 975.958,
+    "p99_us": 1447.208
+  },
+  "independent": {
+    "queries": 2000,
+    "refused": 1973,
+    "opened": 1903,
+    "hits": 3764,
+    "cited": 3860,
+    "full_pairs": 1861,
+    "used": 400667,
+    "total": 2504072,
+    "p50_us": 954.25,
+    "p99_us": 1418.291
+  }
+}

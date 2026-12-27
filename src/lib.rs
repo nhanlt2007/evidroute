@@ -90,10 +90,22 @@ mod bindings {
                 return Err(PyValueError::new_err("invalid row count"));
             }
             py.detach(|| {
-                data.par_chunks_exact(stride)
-                    .with_min_len(32)
-                    .map(|row| self.score(decode(row, width)?))
-                    .collect()
+                let groups = data
+                    .par_chunks(stride * 4)
+                    .with_min_len(4)
+                    .map(|block| {
+                        let rows = block
+                            .chunks_exact(stride)
+                            .map(|b| decode(b, width))
+                            .collect::<PyResult<Vec<_>>>()?;
+                        self.0.score_tile(rows).map_err(PyValueError::new_err)
+                    })
+                    .collect::<PyResult<Vec<_>>>()?;
+                Ok(groups
+                    .into_iter()
+                    .flatten()
+                    .map(|s| (s.residual, s.cosine, s.nearest))
+                    .collect())
             })
         }
         #[getter]

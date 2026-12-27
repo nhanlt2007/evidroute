@@ -8,9 +8,12 @@ from dataclasses import dataclass
 from typing import Literal, Sequence
 
 from . import _native
+from .pairs import PairDecision, select_pair
 from .passages import PassageIndex, Ranking, Span
 
 __all__ = [
+    "PairDecision",
+    "select_pair",
     "PassageIndex",
     "Ranking",
     "Span",
