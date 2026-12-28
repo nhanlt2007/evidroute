@@ -2,14 +2,62 @@
 
 <img src="docs/header.svg" width="100%" alt="EvidRoute — local RAG checks and routing for Python, powered by Rust">
 
-[![Install from source](https://img.shields.io/badge/install-from%20source-67594f?style=flat-square)](#5-line-quickstart)
-[![License — MIT](https://img.shields.io/badge/license-MIT-b45531?style=flat-square)](LICENSE)
-[![CI Build](https://img.shields.io/github/actions/workflow/status/nhanlt2007/evidroute/ci.yml?branch=main&label=CI%20Build&style=flat-square)](https://github.com/nhanlt2007/evidroute/actions/workflows/ci.yml)
-[![Zero Python runtime dependencies](https://img.shields.io/badge/Python%20runtime%20dependencies-0-416449?style=flat-square)](pyproject.toml)
+[![PyPI version](https://img.shields.io/pypi/v/evidroute.svg?style=flat-square&color=c7562e&label=PyPI&labelColor=352e2a)](https://pypi.org/project/evidroute/)
+[![Monthly PyPI downloads](https://img.shields.io/badge/dynamic/xml?url=https%3A%2F%2Fimg.shields.io%2Fpypi%2Fdm%2Fevidroute.svg&query=concat%28substring-before%28concat%28substring-after%28%2F%2F*%5Blocal-name%28%29%3D%22title%22%5D%2C%22%3A%20%22%29%2C%22package%20not%20found%22%29%2C%22package%20not%20found%22%29%2Csubstring%28%22pending%22%2C1%2C7*contains%28%2F%2F*%5Blocal-name%28%29%3D%22title%22%5D%2C%22package%20not%20found%22%29%29%29&label=PyPI%20downloads&style=flat-square&color=496b57&labelColor=352e2a)](https://pypistats.org/packages/evidroute)
+[![GitHub release downloads](https://img.shields.io/github/downloads/nhanlt2007/evidroute/total?label=GitHub%20downloads&style=flat-square&labelColor=352e2a&color=496b57)](https://github.com/nhanlt2007/evidroute/releases)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-67594f?style=flat-square&labelColor=352e2a)](https://pypi.org/project/evidroute/#files)
+[![CI](https://img.shields.io/github/actions/workflow/status/nhanlt2007/evidroute/ci.yml?branch=main&style=flat-square&label=CI&labelColor=352e2a)](https://github.com/nhanlt2007/evidroute/actions/workflows/ci.yml)
+[![MIT license](https://img.shields.io/badge/license-MIT-8f563d?style=flat-square&labelColor=352e2a)](LICENSE)
 
-**Should your agent answer at all?** EvidRoute checks the evidence before you pay for generation, rejects altered quotes without a second LLM and routes calls under a shared budget.
+**Should your agent answer at all?** EvidRoute checks the available sources before you pay for generation. It can abstain when evidence is missing, flag altered quotes and route requests under a shared budget.
 
-[Run the demo](#5-line-quickstart) · [Benchmark report](benchmarks/RESULTS.md) · [Python API](docs/api.md) · [Integrations](docs/integrations.md) · [Tiếng Việt](docs/api.md#tiếng-việt)
+[Quickstart](#5-line-quickstart) · [Benchmarks](benchmarks/RESULTS.md) · [Python API](docs/api.md) · [Integrations](docs/integrations.md) · [v1.7.0 release](https://github.com/nhanlt2007/evidroute/releases/tag/v1.7.0) · [Tiếng Việt](docs/api.md#tiếng-việt)
+
+## Install
+
+```sh
+pip install evidroute
+```
+
+The base package runs locally on **CPython 3.10+** with no required Python runtime dependencies. [Prebuilt wheels](https://pypi.org/project/evidroute/#files) cover Linux x86-64, Windows x86-64 and Apple silicon. Building from source requires stable Rust and a native linker.
+
+<details>
+<summary>Pin a version or enable the optional semantic verifier</summary>
+
+To reproduce the v1.7.0 examples, pin the package in your environment.
+
+```sh
+python -m pip install "evidroute==1.7.0"
+```
+
+For the English two-source verifier, use Python 3.12 and install the extra dependencies.
+
+```sh
+python -m pip install "evidroute[semantic]==1.7.0"
+```
+
+Follow the [model setup guide](https://github.com/nhanlt2007/evidroute/blob/v1.7.0/models/README.md) to get the matching adapter and base model. The example below needs only the base package.
+
+</details>
+
+## 5-line quickstart
+
+The bundled demo knows the ticket price. Ask about a ferry and it abstains without citing a source.
+
+```python
+from evidroute.demo import POLICY, SPACE, embed
+
+for query in ("Day ticket price?", "Weekend ferry timetable?"):
+    decision = POLICY.check(SPACE, embed(query))
+    print(query, decision.state, decision.source)
+```
+
+```text
+Day ticket price? Supported 0
+Weekend ferry timetable? NoEvidence None
+```
+
+The [demo](python/evidroute/demo.py) uses three notes and a toy encoder. For your own retrieval pipeline, [calibrate on unsupported queries](docs/api.md#calibrate-abstention). From a checkout, you can also [launch the interactive demo](docs/integrations.md#interactive-demo).
 
 ## The problem vs. EvidRoute
 
@@ -67,24 +115,6 @@ With both thread limits set to eight, the [nine-round check](benchmarks/dense_re
 [Separate sparse measurements](benchmarks/RESULTS.md#prepared-sparse-queries) use only 16 active coordinates per row. Their speedups do not apply to dense inputs.
 
 For a simpler task, skip the judge entirely. In a [paired exact-quote test](benchmarks/judge.json), local Qwen3.5-9B over HTTP and in-process Python equality each got **48/48** correct. Median latency was **119.59 ms** and **0.46 µs** respectively. Both had zero external API charges. Local compute still costs money.
-
-## 5-line quickstart
-
-Use CPython 3.10+. To install from the tagged source, you also need Git, stable Rust and a native linker.
-
-```sh
-python -m pip install "git+https://github.com/nhanlt2007/evidroute.git@v1.7.0"
-```
-
-```python
-from evidroute.demo import POLICY, SPACE, embed
-for query in ("Day ticket price?", "Weekend ferry timetable?"):
-    decision = POLICY.check(SPACE, embed(query))
-    print(query, decision.state, decision.source)
-    # Supported 0 for the ticket, NoEvidence None for the ferry
-```
-
-The [demo](python/evidroute/demo.py) uses three public notes and a toy word encoder. From a checkout, run `python examples/quickstart_demo.py` or [launch Gradio](docs/integrations.md#interactive-demo). For real queries, [calibrate with your own unsupported examples](docs/api.md#calibrate-abstention).
 
 ## How it works (math → code)
 
