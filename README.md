@@ -2,7 +2,7 @@
 
 <img src="docs/header.svg" width="100%" alt="EvidRoute — local RAG checks and routing for Python, powered by Rust">
 
-[![PyPI — unpublished](https://img.shields.io/badge/PyPI-unpublished-67594f?style=flat-square)](#5-line-quickstart)
+[![Install from source](https://img.shields.io/badge/install-from%20source-67594f?style=flat-square)](#5-line-quickstart)
 [![License — MIT](https://img.shields.io/badge/license-MIT-b45531?style=flat-square)](LICENSE)
 [![CI Build](https://img.shields.io/github/actions/workflow/status/nhanlt2007/evidroute/ci.yml?branch=main&label=CI%20Build&style=flat-square)](https://github.com/nhanlt2007/evidroute/actions/workflows/ci.yml)
 [![Zero Python runtime dependencies](https://img.shields.io/badge/Python%20runtime%20dependencies-0-416449?style=flat-square)](pyproject.toml)
@@ -70,10 +70,10 @@ For a simpler task, skip the judge entirely. In a [paired exact-quote test](benc
 
 ## 5-line quickstart
 
-Install with CPython 3.10+, Git, stable Rust and a native linker. The source is on GitHub. PyPI publishing is disabled.
+Use CPython 3.10+. To install from the tagged source, you also need Git, stable Rust and a native linker.
 
 ```sh
-python -m pip install "git+https://github.com/nhanlt2007/evidroute.git"
+python -m pip install "git+https://github.com/nhanlt2007/evidroute.git@v1.7.0"
 ```
 
 ```python

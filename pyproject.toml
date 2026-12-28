@@ -9,7 +9,7 @@ requires-python = ">=3.10"
 description = "Local conformal abstention, evidence scoring and budgeted routing for AI agents"
 keywords = ["rag", "retrieval", "conformal", "agents", "rust"]
 authors = [{ name = "Lâm Thành Nhân" }]
-readme = "README.md"
+readme = "PYPI.md"
 license = "MIT"
 license-files = ["LICENSE", "THIRD_PARTY.txt"]
 dependencies = []

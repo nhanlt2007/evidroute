@@ -21,7 +21,7 @@ Use nonnegative integer costs in one unit. Costs and budgets fit in unsigned 64-
 
 ## Installation
 
-There is no official PyPI release. Build from a reviewed commit of [the source repository](https://github.com/nhanlt2007/evidroute) with `maturin build --release --locked`. Keep build tools up to date and keep test and benchmark dependencies outside production environments.
+For source installations, build from a reviewed commit of [the source repository](https://github.com/nhanlt2007/evidroute) with `maturin build --release --locked`. Keep build tools up to date and keep test and benchmark dependencies outside production environments.
 
 ## Optional components
 

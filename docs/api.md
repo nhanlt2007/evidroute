@@ -113,7 +113,7 @@ In a separate missing-source experiment, thresholding `ranking.support(candidate
 
 ## Run locally
 
-Use CPython 3.10+, a current stable Rust toolchain, Git and a native linker. Build from this repository. There is no PyPI release.
+Use CPython 3.10+, a current stable Rust toolchain, Git and a native linker. Build from this repository. The commands below install the local checkout.
 
 ```sh
 git clone https://github.com/nhanlt2007/evidroute.git
