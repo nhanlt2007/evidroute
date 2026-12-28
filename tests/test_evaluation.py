@@ -113,3 +113,66 @@ def test_direct_cutoffs_match_archived_replay(runner):
     assert interval([2, 2, 2]) == [100.0, 100.0]
     assert interval([1, 1, 1]) == [50.0, 50.0]
     assert interval([0, 0, 0]) == [0.0, 0.0]
+
+
+def test_training_expansion_keeps_evaluation_titles_and_questions_out(runner, monkeypatch):
+    import eval_public
+
+    def row(question, titles):
+        return (
+            question,
+            dict(title=list(titles), sentences=[["body"]] * 8),
+            [0, 1],
+            list(range(2, 8)),
+        )
+
+    pools = [
+        row("held out", "abdefghi"),
+        row("blocked gold", "Xbcdefgh"),
+        row("too few", "abXYefgh"),
+        row("first", "abXdefgh"),
+        row("first", "ijklmnop"),
+        row("second", "abdefghi"),
+    ]
+    monkeypatch.setattr(eval_public, "_ordered", lambda path, split: pools)
+    known = {"held out"}
+    selected = eval_public.sample(None, None, exclude={"X", "Y"}, skip_questions=known)
+    assert [q for q, _ in selected] == ["first", "second"]
+    assert all([s.splitlines()[0] for s in docs] == list("abdefgh") for _, docs in selected)
+    assert not eval_public.sample(None, None, exclude={"X", "Y"}, skip_questions=known)
+    assert [q for q, _ in eval_public.sample(None, None, exclude={"X", "Y"})] == [
+        "held out",
+        "first",
+    ]
+
+
+@pytest.mark.parametrize("i", range(6))
+def test_training_group_includes_one_positive_and_four_partial_negatives(runner, monkeypatch, i):
+    import itertools
+
+    import train_pairs
+
+    monkeypatch.setattr(
+        train_pairs, "features", lambda q, docs: list(itertools.combinations(docs, 2))
+    )
+    pairs = train_pairs._group((i, ("query", list(range(7)))))
+    assert pairs.shape == (8, 2)
+    assert pairs.dtype == np.float32
+    assert list(pairs[0]) == [0, 1]
+    assert [len({0, 1}.intersection(pair)) for pair in pairs[1:4]] == [1, 1, 0]
+    assert pairs[4:].tolist() == [[i % 2, d] for d in range(2, 6)]
+
+
+def test_pooled_replay_matches_direct_counts_and_excludes_validation(runner):
+    import json
+
+    archive = json.loads((runner.HERE / "pairs.json").read_text())
+    sweep = json.loads((runner.HERE / "pooled.json").read_text())
+    parts = [archive[name] for name in ("independent", "post_freeze", "fresh", "holdout_13")]
+    assert sweep["denominator"] == 2 * sum(r["queries"] for r in parts)
+    for key, refusal, hits in (
+        ("default", "partial_refusals", "hits"),
+        ("strict", "strict_refusals", "strict_hits"),
+    ):
+        assert sweep[key]["refusal"]["count"] == sum(r[refusal] for r in parts)
+        assert sweep[key]["recall"]["count"] == sum(r[hits] for r in parts)

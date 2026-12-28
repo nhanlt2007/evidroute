@@ -105,8 +105,39 @@ fn tile_dot<const K: usize>(docs: &[Vec<f64>; K], queries: [&Vec<f64>; 4]) -> [[
     })
 }
 
+/// Nonzero query coordinates only. The dense row remains available for the
+/// direct residual path. A dense batch exits after scanning part of one row.
+#[cfg(feature = "pyo3")]
+pub(crate) struct ActiveColumns(Vec<Vec<(u16, f64)>>);
+
+#[cfg(feature = "pyo3")]
+impl ActiveColumns {
+    pub(crate) fn detect(rows: &[Vec<f64>]) -> Option<Self> {
+        let mut columns = Vec::with_capacity(rows.len());
+        for row in rows {
+            if row.len() < 128 {
+                return None;
+            }
+            let mut ids = Vec::new();
+            for (k, &val) in row.iter().enumerate() {
+                if val != 0. {
+                    // MAX_DIM fits in a u16. Cap auxiliary storage and work.
+                    if ids.len() >= row.len() / 32 {
+                        return None;
+                    }
+                    ids.push((k as u16, val));
+                }
+            }
+            columns.push(ids);
+        }
+        Some(Self(columns))
+    }
+}
+
 #[derive(Debug)]
 pub struct Space {
+    #[cfg(feature = "pyo3")]
+    by_feature: std::sync::OnceLock<Vec<f64>>,
     docs: Vec<Vec<f64>>,
     basis: Vec<Vec<f64>>,
     pub retained: f64,
@@ -182,6 +213,8 @@ impl Space {
         let retained =
             (s.iter().take(rank).map(|x| x * x).sum::<f64>() / s.norm_squared()).clamp(0., 1.);
         Ok(Self {
+            #[cfg(feature = "pyo3")]
+            by_feature: Default::default(),
             docs,
             inverse_columns,
             basis,
@@ -227,14 +260,36 @@ impl Space {
 
     /// Packed native-endian triples. Each worker writes only to its own output slice.
     #[cfg(feature = "pyo3")]
-    pub(crate) fn packed(&self, rows: &[Vec<f64>]) -> Vec<u8> {
+    pub(crate) fn packed(&self, rows: &[Vec<f64>], active: Option<&ActiveColumns>) -> Vec<u8> {
+        // Build a feature-major cache only when the sparse kernel actually needs it.
+        let sparse = active
+            .filter(|_| self.inverse_columns.is_some())
+            .map(|columns| {
+                let table = self.by_feature.get_or_init(|| {
+                    let mut table = Vec::with_capacity(self.dimension() * self.docs.len());
+                    for k in 0..self.dimension() {
+                        table.extend(self.docs.iter().map(|doc| doc[k]));
+                    }
+                    table
+                });
+                (columns, table.as_slice())
+            });
         let mut out = vec![0u8; rows.len() * 24];
         rows.par_chunks(4)
             .zip(out.par_chunks_mut(4 * 24))
             .with_min_len(4)
-            .for_each(|(tile, dest)| {
+            .enumerate()
+            .for_each(|(id, (tile, dest))| {
                 let mut scores = [(0., 0., 0); 4];
-                self.write_tile(tile, &mut scores[..tile.len()]);
+                if let Some((columns, table)) = sparse {
+                    for ((row, ids), score) in
+                        tile.iter().zip(&columns.0[id * 4..]).zip(&mut scores)
+                    {
+                        *score = self.sparse_score(row, ids, table);
+                    }
+                } else {
+                    self.write_tile(tile, &mut scores[..tile.len()]);
+                }
                 for (row, (residual, cosine, index)) in
                     dest.as_chunks_mut::<24>().0.iter_mut().zip(scores)
                 {
@@ -244,6 +299,49 @@ impl Space {
                 }
             });
         out
+    }
+
+    #[cfg(feature = "pyo3")]
+    fn sparse_score(&self, row: &[f64], ids: &[(u16, f64)], table: &[f64]) -> (f64, f64, usize) {
+        let n = self.docs.len();
+        let paired = row.len() & !1;
+        let tail = if paired != row.len() { row[paired] } else { 0. };
+        // Keep cosine's two independent accumulators and add any odd tail last.
+        let normal = ids.split_last().map_or(ids, |(&(last, _), rest)| {
+            if usize::from(last) == paired {
+                rest
+            } else {
+                ids
+            }
+        });
+        let mut c = [0.; MAX_DOCS];
+        for (j, block) in c[..n].as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let mut acc = [f64x4::splat(0.); 2];
+            for &(index, value) in normal {
+                let k = usize::from(index);
+                let start = k * n + j * 4;
+                let vals = f64x4::from_array(std::array::from_fn(|r| table[start + r]));
+                acc[k & 1] = vals.mul_add(f64x4::splat(value), acc[k & 1]);
+            }
+            block.copy_from_slice(&(acc[0] + acc[1]).to_array());
+        }
+        let end = n - n % 4;
+        for (offset, dest) in c[end..n].iter_mut().enumerate() {
+            let mut acc = [f64x2::splat(0.); 2];
+            for &(index, value) in normal {
+                let k = usize::from(index);
+                let a = table[n * k + end + offset];
+                acc[k & 1] = f64x2::splat(a).mul_add(f64x2::splat(value), acc[k & 1]);
+            }
+            *dest = (acc[0] + acc[1]).to_array()[0];
+        }
+        if tail != 0. {
+            for (sum, doc) in c.iter_mut().zip(&self.docs) {
+                *sum += tail * doc[paired];
+            }
+        }
+        let s = self.finish(row, &c);
+        (s.residual, s.cosine, s.nearest)
     }
 
     #[cfg(feature = "pyo3")]

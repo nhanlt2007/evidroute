@@ -1,36 +1,36 @@
 {
   "denominator": 2134,
-  "hits_above_98_refusal": 1648,
+  "hits_above_98_refusal": 1721,
   "refusals_above_90_recall": 2029,
   "default": {
     "refusal": {
-      "count": 2001,
+      "count": 2007,
       "ci95_pct": [
-        92.69,
-        94.8
+        93.02,
+        95.08
       ]
     },
     "recall": {
-      "count": 1960,
+      "count": 1948,
       "ci95_pct": [
-        90.11,
-        93.39
+        89.55,
+        92.92
       ]
     }
   },
   "strict": {
     "refusal": {
-      "count": 2094,
+      "count": 2098,
       "ci95_pct": [
-        97.56,
-        98.69
+        97.75,
+        98.83
       ]
     },
     "recall": {
-      "count": 1618,
+      "count": 1672,
       "ci95_pct": [
-        73.15,
-        78.4
+        75.82,
+        80.74
       ]
     }
   }

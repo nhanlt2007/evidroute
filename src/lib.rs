@@ -40,6 +40,7 @@ mod bindings {
     #[pyclass(frozen, module = "evidroute._native")]
     struct QueryBatch {
         rows: Vec<Vec<f64>>,
+        active: Option<geometry::ActiveColumns>,
         dimension: usize,
     }
     #[pymethods]
@@ -63,7 +64,12 @@ mod bindings {
                     })
                     .collect::<PyResult<Vec<_>>>()
             })?;
-            Ok(Self { rows, dimension })
+            let active = py.detach(|| geometry::ActiveColumns::detect(&rows));
+            Ok(Self {
+                rows,
+                dimension,
+                active,
+            })
         }
     }
 
@@ -125,7 +131,7 @@ mod bindings {
             if batch.dimension != self.0.dimension() {
                 return Err(PyValueError::new_err("wrong query dimension"));
             }
-            let packed = py.detach(|| self.0.packed(&batch.rows));
+            let packed = py.detach(|| self.0.packed(&batch.rows, batch.active.as_ref()));
             Ok(pyo3::types::PyBytes::new(py, &packed))
         }
         fn score_batch(

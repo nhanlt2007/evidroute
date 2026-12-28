@@ -23,7 +23,7 @@ TRAIN_DATA = "76d3bb3048a7cc73c1958107c0c5872a00d7e7d00c105b81e92f6769e7822e68"
 EXTRA_DATA = "713661628434fbb19fff7392e2e321e4ed107e3c7c7784d0690946e5f722763f"
 
 
-def sample(path, count=CAL + TEST, *, split="validation", exclude=()):
+def _ordered(path, split):
     import pyarrow.parquet as pq
 
     limit = 200_000_000 if split != "validation" else 40_000_000
@@ -35,8 +35,6 @@ def sample(path, count=CAL + TEST, *, split="validation", exclude=()):
         raise ValueError("expected the pinned HotpotQA distractor split")
     table = pq.read_table(path, columns=["id", "question", "supporting_facts", "context"])
     order = sorted(range(len(table)), key=lambda i: digest(table["id"][i].as_py()))
-    seen = set(exclude)
-    rows = []
     for i in order:
         r = table.slice(i, 1).to_pylist()[0]
         context = r["context"]
@@ -46,13 +44,30 @@ def sample(path, count=CAL + TEST, *, split="validation", exclude=()):
             continue
         indices = sorted(range(len(titles)), key=lambda k: digest(r["id"] + titles[k]))
         good = [k for k in indices if titles[k] in gold]
-        bad = [k for k in indices if titles[k] not in gold][:5]
+        bad = [k for k in indices if titles[k] not in gold]
+        yield r["question"], context, good, bad
+
+
+def sample(path, count=CAL + TEST, *, split="validation", exclude=(), skip_questions=None):
+    """The expansion split can reuse training titles, never evaluation titles."""
+    seen = set(exclude)
+    rows = []
+    for question, context, good, bad in _ordered(path, split):
+        titles = context["title"]
+        if skip_questions is not None:
+            if question in skip_questions:
+                continue
+            bad = [k for k in bad if titles[k] not in seen]
+        bad = bad[:5]
         chosen = good + bad
         if len(bad) != 5 or any(titles[k] in seen for k in chosen):
             continue
-        seen.update(titles[k] for k in chosen)
+        if skip_questions is None:
+            seen.update(titles[k] for k in chosen)
+        else:
+            skip_questions.add(question)
         docs = [titles[k] + "\n" + " ".join(context["sentences"][k]) for k in chosen]
-        rows.append((r["question"], docs))
+        rows.append((question, docs))
         if len(rows) == count:
             return rows
     if count is None:

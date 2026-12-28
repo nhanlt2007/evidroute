@@ -301,3 +301,49 @@ def test_packed_rejects_incompatible_snapshot():
         space.score_matrix(np.ones((1, 2)))
     with pytest.raises(ValueError, match="dimension"):
         space.score_matrix(prepare_queries(np.ones((2, 1))))
+
+
+@pytest.mark.parametrize("n", [1, 3, 4, 5, 7, 32])
+@pytest.mark.parametrize("dim", [128, 769, 8192])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_sparse_prepared_matches_full_rows(n, dim, dtype):
+    from evidroute import prepare_queries
+
+    rng = np.random.default_rng(1342)
+    docs = rng.normal(size=(n, dim)).astype(dtype)
+    x = np.zeros((19, dim), dtype=dtype)
+    for row in x:
+        row[rng.choice(dim, min(16, dim // 32), replace=False)] = rng.normal(
+            size=min(16, dim // 32)
+        )
+    x[0] = 0
+    x[0, -1] = 1
+    x[1] = 0
+    x[1, 1:4] = (3, 2, -1)
+    docs[0] = x[1]
+    space = Evidence(docs)
+    prepared = prepare_queries(x)
+    expected = np.asarray(space.score_batch(prepared))
+    actual = np.asarray(space.score_matrix(prepared))
+    np.testing.assert_array_equal(actual, expected)
+    assert actual[1, 0] < 1e-12
+    # The sparse index must preserve the snapshot. Reusing it after mutation
+    # of the Python input must not change the old scores.
+    x[:] = np.nan
+    np.testing.assert_array_equal(space.score_matrix(prepared), expected)
+
+
+def test_sparse_truncated_and_mixed_density_fallbacks():
+    from evidroute import prepare_queries
+
+    rng = np.random.default_rng(909)
+    docs = rng.normal(size=(5, 768))
+    x = np.eye(9, 768)
+    for rank in (2, 5):
+        space = Evidence(docs, rank=rank)
+        for mixed in (False, True):
+            rows = x.copy()
+            if mixed:
+                rows[-1] = docs[0]
+            q = prepare_queries(rows)
+            np.testing.assert_array_equal(space.score_matrix(q), space.score_batch(q))

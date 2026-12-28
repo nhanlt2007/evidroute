@@ -14,6 +14,7 @@ from batch import batch
 from eval_public import CAL, TEST, public
 from evidroute import ConformalGuard, Evidence
 from matrix import compare
+from sparse import run as sparse_run
 
 HERE = Path(__file__).resolve().parent
 
@@ -155,7 +156,7 @@ def report(rows, speed, device):
             "",
             "## Two-source text selector",
             "",
-            "Separate run from [pairs.json](pairs.json). Five English title/body passages per pool. Validation includes the original and diagnostic subsets and informed the choice of α = 0.015. The independent, post_freeze and fresh groups use separate ranges of a second shard. The partial-evidence cutoff is 0.072. The 1.3 holdout uses remaining title-disjoint questions. P50 and P99 include parsing and scoring, excluding the first model load.",
+            "Separate run from [pairs.json](pairs.json). Five English title/body passages per pool. Validation includes the original and diagnostic subsets and informed the choice of α = 0.015. The independent, post_freeze and fresh groups use separate ranges of a second shard. The partial-evidence cutoff is 0.076. The 1.3 holdout uses remaining title-disjoint questions. P50 and P99 include parsing and scoring, excluding the first model load.",
             "",
             "| Pool | Refusal | Precision | Recall | Both sources | Context saved | P50 µs | P99 µs |",
             "| :-- | --: | --: | --: | --: | --: | --: | --: |",
@@ -172,10 +173,15 @@ def report(rows, speed, device):
             "",
             "Each question runs twice, each time with one gold title and four distractors. Both policies receive only the question and five current notes. Neither uses a prior selection. Recall uses complete pools. Each pair of columns belongs to a single operating point.",
             "",
-            "| Pool | Partial trials | Refusal · 0.072 | Recall · 0.072 | Refusal · 0.025 | Recall · 0.025 |",
+            "| Pool | Partial trials | Refusal · 0.076 | Recall · 0.076 | Refusal · 0.025 | Recall · 0.025 |",
             "| :-- | --: | --: | --: | --: | --: |",
         ]
-        for name, r in counts.items():
+        groups = ("independent", "post_freeze", "fresh", "holdout_13")
+        pooled = {
+            key: sum(counts[name][key] for name in groups)
+            for key in ("queries", "partial_refusals", "hits", "strict_refusals", "strict_hits")
+        }
+        for name, r in [*counts.items(), ("Pooled · last four", pooled)]:
             total = 2 * r["queries"]
             out.append(
                 f"| {name} | {total} | {pct(r['partial_refusals'], total)} | {pct(r['hits'], total)} | {pct(r['strict_refusals'], total)} | {pct(r['strict_hits'], total)} |"
@@ -239,6 +245,19 @@ def report(rows, speed, device):
             out.append(
                 f"| {n} | {rust[0]} / {rust[1]} | {direct[0]} / {direct[1]} | {qr[0]} / {qr[1]} | {direct[0] / rust[0]:.2f}× | {qr[0] / rust[0]:.2f}× |"
             )
+    if "sparse" in speed:
+        out += [
+            "",
+            "### Prepared sparse queries",
+            "",
+            "1,024 queries with 16 nonzero coordinates each. Each implementation reuses normalized queries and a fitted space. Warm timings exclude construction of feature tables and sparse indices. Both NumPy paths reuse QR. The sparse reference gathers only active features. Timings are P50 in µs per batch.",
+            "",
+            "| Sources × dimensions | Rust | Dense QR | Sparse QR | vs dense QR | vs sparse QR |",
+            "|---|---:|---:|---:|---:|---:|",
+        ]
+        for shape, times in speed["sparse"].items():
+            r, d, g = (times[key][0] for key in ("rust", "dense_qr", "sparse_qr"))
+            out.append(f"| {shape} | {r} | {d} | {g} | {d / r:.2f}× | {g / r:.2f}× |")
     return "\n".join(out) + "\n"
 
 
@@ -254,6 +273,8 @@ def main():
     rows = evaluate(cases)
     speed = batch()
     speed["matrix"] = {str(n): compare(n) for n in (5, 32)}
+    if args.hotpot:
+        speed["sparse"] = sparse_run()
     rendered = report(rows, speed, args.device)
     print(rendered)
     if args.write:

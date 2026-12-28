@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.0
+
+- Expand the two-source training set to 46,302 questions. Preserve calibration and evaluation pools. Change the default partial cutoff from 0.072 to 0.076. Recheck selection rates before upgrading.
+- Skip zero coordinates in eligible prepared query matrices. Build the feature-major document cache lazily and preserve the stable residual fallback.
+- Compare warmed sparse scoring against both dense and sparse-aware NumPy QR. Document partial-source refusals together with complete-pool recall.
+
 ## 1.4.0
 
 - Compare sentence-level evidence and alternative titles in the two-source selector. Retrain the numeric model and change the default partial cutoff from 0.08 to 0.072. Existing applications should recheck release rates.

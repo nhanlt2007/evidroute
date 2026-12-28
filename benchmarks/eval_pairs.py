@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 from eval_public import E5, sample
 from evidroute import select_pair
-from train_pairs import VALIDATION_SIZE
+from train_pairs import VALIDATION_SIZE, remaining
 
 STRICT_ALPHA = 0.025
 
@@ -71,15 +71,6 @@ def partial_refusals(rows, indices):
             refused += int(decision.abstain)
             strict += int(decision.abstain or decision.partial_p_value > STRICT_ALPHA)
     return dict(partial_refusals=refused, strict_refusals=strict)
-
-
-def remaining(train, extra, used, unseen):
-    """Greedily reserve every remaining disjoint pool, shard 1 before shard 0."""
-    used = set(used)
-    used.update(d.partition("\n")[0] for _, docs in unseen for d in docs)
-    last = sample(extra, None, split="extra", exclude=used)
-    used.update(d.partition("\n")[0] for _, docs in last for d in docs)
-    return last + sample(train, None, split="training", exclude=used)
 
 
 def run(path, train, extra):

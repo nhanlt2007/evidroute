@@ -641,7 +641,7 @@ def _predict(model, row):
 
 
 def select_pair(
-    question: str, candidates: list[str], *, alpha: float = 0.015, partial_alpha: float = 0.072
+    question: str, candidates: list[str], *, alpha: float = 0.015, partial_alpha: float = 0.076
 ) -> PairDecision:
     """Choose two of five distinct authorized English notes, each 'title\\nbody'.
 
@@ -720,7 +720,7 @@ class PairPlan:
 
 
 def pin_pair(
-    question: str, candidates: list[str], *, alpha: float = 0.015, partial_alpha: float = 0.072
+    question: str, candidates: list[str], *, alpha: float = 0.015, partial_alpha: float = 0.076
 ) -> PairPlan:
     """Pin a choice before reranking or refetching. Never substitute another document."""
     notes = _snapshot(candidates)

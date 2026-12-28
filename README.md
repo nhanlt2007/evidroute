@@ -19,26 +19,26 @@ A two-hop question needs two sources. Your retriever found one strong match and 
 
 ### What happens when one source goes missing?
 
-We replayed the **1,067 HotpotQA questions** held out in 1.3. Each missing-source trial removes one of two supporting titles and retains four distractors. Recall counts recovered titles when both are present, including every abstention in the denominator.
+We replayed **7,067 HotpotQA questions** across four previously published slices outside training, calibration and validation. Each question contributes two missing-source trials, one per removed title. Each trial keeps the other title and four distractors. Recall counts recovered titles when both are present, including every abstention in the denominator.
 
-| EvidRoute 1.4 · cutoff | Refused with one missing | Recall with both present |
+| EvidRoute 1.5 · cutoff | Refused with one missing | Recall with both present |
 | :-- | --: | --: |
-| Default · `0.072` | 2,001/2,134 · **93.77%** | 1,960/2,134 · **91.85%** |
-| Strict · `0.025` | 2,094/2,134 · **98.13%** | 1,618/2,134 · **75.82%** |
+| Default · `0.076` | 13,238/14,134 · **93.66%** | 13,032/14,134 · **92.20%** |
+| Strict · `0.025` | 13,882/14,134 · **98.22%** | 11,110/14,134 · **78.60%** |
 
-The default refused 1,062/1,067 cases with **both** sources absent. It saved 84.66% of passage tokens across complete and fully unsupported pools. No single partial cutoff exceeded both 98% refusal and 90% recall on this replay. [All seven slices](benchmarks/RESULTS.md#one-missing-source) · [Threshold sweep](benchmarks/README.md#two-source-text-selector) · [Bootstrap intervals](benchmarks/frontier.json)
+Across all four slices, the best refusal with recall above 90% was **95.15%**. With refusal above 98%, the best recall was **79.85%**. Changing the partial cutoff alone cannot satisfy both targets on this replay. [All seven slices](benchmarks/RESULTS.md#one-missing-source) · [Threshold sweep](benchmarks/README.md#two-source-text-selector) · [Bootstrap intervals](benchmarks/pooled.json)
 
 ### Same 120 development questions, different policies
 
 | Policy | Refused without sources | Released with sources | Citation precision | Citation recall | Median |
 | :-- | --: | --: | --: | --: | --: |
-| RAG · all five | 0/120 | 120/120 | 20.00% | 100.00% | 3.291 µs |
-| BGE · top two | 0/120 | 120/120 | 44.38% | 88.75% | 138.37 ms |
-| BGE + null calibration | 113/120 | 82/120 | 83.15% | 61.67% | 138.40 ms |
-| EvidRoute · geometry | 118/120 | 21/120 | 76.09% | 14.58% | 37.166 µs |
-| **EvidRoute · text pairs** | **119/120** | **111/120** | **97.32%** | **90.83%** | **5.19 ms** |
+| RAG · all five | 0/120 | 120/120 | 20.00% | 100.00% | 4.166 µs |
+| BGE · top two | 0/120 | 120/120 | 44.38% | 88.75% | 138.90 ms |
+| BGE + null calibration | 113/120 | 82/120 | 83.15% | 61.67% | 138.93 ms |
+| EvidRoute · geometry | 118/120 | 21/120 | 76.09% | 14.58% | 33.292 µs |
+| **EvidRoute · text pairs** | **120/120** | **111/120** | **98.65%** | **91.25%** | **6.35 ms** |
 
-These are title-selection metrics. The 120 questions helped tune the text policy. Recall was 90.92% over 5,357 validation questions and 90.50% on the 400-question diagnostic slice. Embedding methods use cached E5 vectors. BGE includes inference. The text policy processes full English passages. Verify answer correctness separately.
+These are title-selection metrics. The 120 questions helped tune the text policy. Recall was 91.10% over 5,357 validation questions and 90.38% on the 400-question diagnostic slice. Embedding methods use cached E5 vectors. BGE includes inference. The text policy processes full English passages. Verify answer correctness separately.
 
 ### Batch geometry on macOS arm64
 
@@ -46,10 +46,12 @@ These are title-selection metrics. The 120 questions helped tune the text policy
 
 | Sources | Rust | Direct NumPy | NumPy QR | Direct / Rust | QR / Rust |
 | :-- | --: | --: | --: | --: | --: |
-| 5 | 56.167 | 1,911.125 | 432.667 | **34.03×** | 7.70× |
-| 32 | 220.188 | 1,848.312 | 247.729 | **8.39×** | 1.13× |
+| 5 | 54.625 | 1,922.625 | 437.250 | **35.20×** | 8.00× |
+| 32 | 211.459 | 1,833.021 | 244.438 | **8.67×** | 1.16× |
 
-These are geometry timings with eight Rayon threads and single-thread BLAS settings. Both sides reuse normalized queries. On the original [32-source single-pass benchmark](benchmarks/RESULTS.md#batch-scoring), including input normalization and tuple output, Rust took 666.354 µs, direct NumPy took 2,780.626 µs and NumPy QR took 482.688 µs. Text selection runs separately.
+These are geometry timings with eight Rayon threads and single-thread BLAS settings. Both sides reuse normalized queries. On the original [32-source single-pass benchmark](benchmarks/RESULTS.md#batch-scoring), including input normalization and tuple output, Rust took 669.979 µs, direct NumPy took 2,928.583 µs and NumPy QR took 505.708 µs. Text selection runs separately.
+
+For [sparse queries](benchmarks/RESULTS.md#prepared-sparse-queries) with 16 active coordinates out of 8,192, Rust was 27.36× and 25.07× faster than dense NumPy QR for five and 32 sources. Against NumPy QR gathering only active coordinates, the gains were **4.14× and 5.88×**. These timings exclude query preparation and first use of the document cache.
 
 For a simpler task, skip the judge entirely. In a [paired exact-quote test](benchmarks/judge.json), local Qwen3.5-9B over HTTP and in-process Python equality each got **48/48** correct. Median latency was **119.59 ms** and **0.46 µs** respectively. Both had zero external API charges. Local compute still costs money.
 

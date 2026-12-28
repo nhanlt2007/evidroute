@@ -1,4 +1,4 @@
-"""Post-hoc threshold diagnostic for the fixed 1.4 model, independent of pin_pair."""
+"""Post-hoc threshold diagnostic for the fixed 1.5 model, independent of pin_pair."""
 
 import argparse
 import json
@@ -6,10 +6,10 @@ from collections import Counter
 from pathlib import Path
 
 import numpy as np
-from eval_pairs import STRICT_ALPHA, remaining
+from eval_pairs import STRICT_ALPHA
 from eval_public import sample
 from evidroute import select_pair
-from train_pairs import VALIDATION_SIZE
+from train_pairs import VALIDATION_SIZE, remaining
 
 
 def frontier(hits, releases, total):
@@ -39,11 +39,11 @@ def interval(counts):
     return np.round(np.percentile(means, [2.5, 97.5]), 2).tolist()
 
 
-def sweep(rows):
+def _measure(chunk):
     hits, releases = Counter(), Counter()
     policies = {"default": {}, "strict": {"partial_alpha": STRICT_ALPHA}}
     measurements = {k: {"refusal": [], "recall": []} for k in policies}
-    for i, (question, docs) in enumerate(rows):
+    for i, (question, docs) in chunk:
         for counters in measurements.values():
             counters["refusal"].append(0)
             counters["recall"].append(0)
@@ -66,7 +66,27 @@ def sweep(rows):
                 releases[decision.partial_p_value] += 1
             else:
                 hits[decision.partial_p_value] += sum(int(ids[j] < 2) for j in decision.indices)
-    out = frontier(hits, releases, 2 * len(rows))
+    return hits, releases, measurements
+
+
+def sweep(rows, workers=1, *, extra=()):
+    indexed = list(enumerate(extra)) + list(enumerate(rows))
+    if workers == 1:
+        hits, releases, measurements = _measure(indexed)
+    else:
+        from concurrent.futures import ProcessPoolExecutor
+
+        chunks = [indexed[i : i + 64] for i in range(0, len(indexed), 64)]
+        with ProcessPoolExecutor(max_workers=workers) as pool:
+            results = pool.map(_measure, chunks)
+            hits, releases, measurements = next(results)
+            for h, r, m in results:
+                hits.update(h)
+                releases.update(r)
+                for key, counters in measurements.items():
+                    for name, values in counters.items():
+                        values.extend(m[key][name])
+    out = frontier(hits, releases, 2 * len(indexed))
     for key, counters in measurements.items():
         out[key] = {
             name: {"count": sum(values), "ci95_pct": interval(values)}
@@ -79,10 +99,17 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("validation", "train", "extra"):
         parser.add_argument(name, type=Path)
+    parser.add_argument(
+        "--pooled", action="store_true", help="Include the three 2,000-question slices"
+    )
+    parser.add_argument("--workers", type=int, choices=range(1, 17), default=1)
     args = parser.parse_args()
     val = sample(args.validation, VALIDATION_SIZE)
     used = {d.partition("\n")[0] for _, docs in val for d in docs}
     training = sample(args.train, 12000, split="training", exclude=used)
     used.update(d.partition("\n")[0] for _, docs in training for d in docs)
     extra = sample(args.extra, 6000, split="extra", exclude=used)
-    print(json.dumps(sweep(remaining(args.train, args.extra, used, extra)), indent=2))
+    last = remaining(args.train, args.extra, used, extra)
+    # The holdout restarts its permutation seed at zero in eval_pairs.
+    # Selection is order independent. Retain the original seeds for direct replay.
+    print(json.dumps(sweep(last, args.workers, extra=extra if args.pooled else ()), indent=2))
