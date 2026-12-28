@@ -84,11 +84,15 @@ fn cosine(a: &[f64], b: &[f64]) -> f64 {
 fn tile_dot<const K: usize>(docs: &[Vec<f64>; K], queries: [&Vec<f64>; 4]) -> [[f64; K]; 4] {
     let parts = queries.map(|r| r.as_chunks::<2>());
     let sources = docs.each_ref().map(|r| r.as_chunks::<2>());
+    // Slice once before the multiply loop so each lane has a common bound.
+    let len = sources[0].0.len();
+    let src = sources.map(|v| &v.0[..len]);
+    let x = parts.map(|v| &v.0[..len]);
     let mut dots = [[f64x2::splat(0.); K]; 4];
-    for i in 0..sources[0].0.len() {
-        let columns = sources.map(|d| f64x2::from_array(d.0[i]));
-        for (row, part) in dots.iter_mut().zip(parts) {
-            let q = f64x2::from_array(part.0[i]);
+    for i in 0..len {
+        let columns = src.map(|d| f64x2::from_array(d[i]));
+        for (row, part) in dots.iter_mut().zip(x) {
+            let q = f64x2::from_array(part[i]);
             for (sum, column) in row.iter_mut().zip(columns) {
                 *sum = column.mul_add(q, *sum);
             }
@@ -277,7 +281,7 @@ impl Space {
         let mut out = vec![0u8; rows.len() * 24];
         rows.par_chunks(4)
             .zip(out.par_chunks_mut(4 * 24))
-            .with_min_len(4)
+            .with_min_len(if sparse.is_some() { 4 } else { 8 })
             .enumerate()
             .for_each(|(id, (tile, dest))| {
                 let mut scores = [(0., 0., 0); 4];
@@ -302,6 +306,7 @@ impl Space {
     }
 
     #[cfg(feature = "pyo3")]
+    #[inline]
     fn sparse_score(&self, row: &[f64], ids: &[(u16, f64)], table: &[f64]) -> (f64, f64, usize) {
         let n = self.docs.len();
         let paired = row.len() & !1;
@@ -315,22 +320,42 @@ impl Space {
             }
         });
         let mut c = [0.; MAX_DOCS];
-        for (j, block) in c[..n].as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        // Broadcast a nonzero only once for each block of eight documents.
+        let mut offset = 0;
+        while offset + 8 <= n {
+            let mut lo = [f64x4::splat(0.); 2];
+            let mut hi = lo;
+            for &(index, value) in normal {
+                let k = usize::from(index);
+                let start = k * n + offset;
+                let data = &table[start..start + 8];
+                let v = f64x4::splat(value);
+                let a = f64x4::from_array([data[0], data[1], data[2], data[3]]);
+                let b = f64x4::from_array([data[4], data[5], data[6], data[7]]);
+                lo[k & 1] = a.mul_add(v, lo[k & 1]);
+                hi[k & 1] = b.mul_add(v, hi[k & 1]);
+            }
+            c[offset..offset + 4].copy_from_slice(&(lo[0] + lo[1]).to_array());
+            c[offset + 4..offset + 8].copy_from_slice(&(hi[0] + hi[1]).to_array());
+            offset += 8;
+        }
+        if offset + 4 <= n {
             let mut acc = [f64x4::splat(0.); 2];
             for &(index, value) in normal {
                 let k = usize::from(index);
-                let start = k * n + j * 4;
-                let vals = f64x4::from_array(std::array::from_fn(|r| table[start + r]));
-                acc[k & 1] = vals.mul_add(f64x4::splat(value), acc[k & 1]);
+                let start = k * n + offset;
+                let d = &table[start..start + 4];
+                let a = f64x4::from_array([d[0], d[1], d[2], d[3]]);
+                acc[k & 1] = a.mul_add(f64x4::splat(value), acc[k & 1]);
             }
-            block.copy_from_slice(&(acc[0] + acc[1]).to_array());
+            c[offset..offset + 4].copy_from_slice(&(acc[0] + acc[1]).to_array());
+            offset += 4;
         }
-        let end = n - n % 4;
-        for (offset, dest) in c[end..n].iter_mut().enumerate() {
+        for (j, dest) in c[offset..n].iter_mut().enumerate() {
             let mut acc = [f64x2::splat(0.); 2];
             for &(index, value) in normal {
                 let k = usize::from(index);
-                let a = table[n * k + end + offset];
+                let a = table[n * k + offset + j];
                 acc[k & 1] = f64x2::splat(a).mul_add(f64x2::splat(value), acc[k & 1]);
             }
             *dest = (acc[0] + acc[1]).to_array()[0];
@@ -345,6 +370,7 @@ impl Space {
     }
 
     #[cfg(feature = "pyo3")]
+    #[inline]
     pub(crate) fn write_tile(&self, tile: &[Vec<f64>], output: &mut [(f64, f64, usize)]) {
         let mut cosines = [[0.; MAX_DOCS]; 4];
         if let [a, b, c, d] = tile {
@@ -380,6 +406,7 @@ impl Space {
         }
     }
 
+    #[inline]
     fn finish(&self, x: &[f64], cosines: &[f64; MAX_DOCS]) -> Score {
         let (mut cosine, mut nearest) = (f64::NEG_INFINITY, 0);
         for (i, &c) in cosines[..self.docs.len()].iter().enumerate() {

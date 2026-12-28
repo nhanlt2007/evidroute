@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "evidroute"
-version = "1.5.0"
+version = "1.6.0"
 requires-python = ">=3.10"
 description = "Local conformal abstention, evidence scoring and budgeted routing for AI agents"
 keywords = ["rag", "retrieval", "conformal", "agents", "rust"]
@@ -15,6 +15,7 @@ license-files = ["LICENSE", "THIRD_PARTY.txt"]
 dependencies = []
 
 [project.optional-dependencies]
+semantic = ["torch==2.16.0", "transformers==5.27.1", "tokenizers==0.23.3", "safetensors==0.8.0"]
 demo = ["gradio==6.34.0", "pillow>=13.1.0.dev0,<14"]
 sdk-tests = ["openai==3.76.1", "langchain-core==1.9.7", "llama-index-core==0.14.26", "httpx==0.29.0"]
 public-bench = ["pyarrow==27.0.0", "numpy==2.5.5", "torch==2.16.0", "transformers==5.27.1", "tokenizers==0.23.3"]

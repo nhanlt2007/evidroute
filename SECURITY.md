@@ -37,6 +37,10 @@ Direct pair selection has no retrieval history. A missing source can still lead 
 
 A prepared query batch owns a normalized copy. Use request or tenant scoped storage and release it when no longer needed. The pair plan compares exact question and note contents using SHA-256. Keep the plan on the trusted server. Digests are neither access credentials nor anonymization. Reauthorize each document before resolution. Use the same immutable note snapshot for resolution and generation. A changed or missing selected source requires abstention or a new retrieval. A wrong initial choice can still pass.
 
+## Optional semantic model
+
+Use trusted, read-only local model directories. Never pass a request-controlled path to the loader. It checks the digest of the exact bytes parsed and uses safetensors for tensors. The verifier stores model parameters and a tokenizer. It has no retrieval-history store or generation tools. Callers must enforce permissions, resource limits and isolation. The token budget can omit important details and a high score cannot authorize a tool call. Fail closed on model-loading or inference errors.
+
 ## Reporting
 
 Use [private vulnerability reporting](https://github.com/nhanlt2007/evidroute/security/advisories/new) for sensitive findings. Include the package version, platform, expected behavior and a minimal synthetic reproduction. Omit credentials, private prompts, real user data and production logs.

@@ -190,6 +190,23 @@ def report(rows, speed, device):
             "",
             "Token totals and timings exclude partial trials. The strict replay tightens only the partial cutoff and keeps the complete-pool denominator unchanged. The independent, post_freeze and fresh slices appeared in 1.2. See the [sampling protocol](README.md#two-source-text-selector).",
         ]
+        semantic = json.loads((HERE / "semantic.json").read_text(encoding="utf8"))
+        out += [
+            "",
+            "### Optional semantic verifier",
+            "",
+            "The local MiniLM adapter scores shortlisted pairs. Both operating points use the same five current notes. Score cutoffs were chosen on validation. The pooled replay excludes validation. See [counts and intervals](semantic.json) and [training details](README.md#semantic-pair-verifier).",
+            "",
+            "| Slice | Setting | Cutoff | Missing one · refusal | Both present · recall | Both missing · refusal |",
+            "| :-- | :-- | --: | --: | --: | --: |",
+        ]
+        for name in ("validation", "pooled"):
+            total = semantic[name]["denominator"]
+            for mode in ("default", "strict"):
+                values = semantic[name][mode]
+                out.append(
+                    f"| {name} | {mode} | {values['cutoff']} | {pct(values['refusal'], total)} | {pct(values['recall'], total)} | {pct(values['both_missing'], total // 2)} |"
+                )
     else:
         out += [
             "",

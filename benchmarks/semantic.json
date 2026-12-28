@@ -1,0 +1,69 @@
+{
+  "device": "mps",
+  "validation": {
+    "denominator": 10714,
+    "hits_above_98_refusal": 8786,
+    "refusals_above_90_recall": 10239,
+    "default": {
+      "cutoff": 0.0,
+      "refusal": 10202,
+      "recall": 9713,
+      "both_missing": 5336,
+      "refusal_ci95": [
+        94.8,
+        95.62
+      ],
+      "recall_ci95": [
+        89.87,
+        91.41
+      ]
+    },
+    "strict": {
+      "cutoff": 2.05,
+      "refusal": 10534,
+      "recall": 8551,
+      "both_missing": 5353,
+      "refusal_ci95": [
+        98.07,
+        98.56
+      ],
+      "recall_ci95": [
+        78.76,
+        80.86
+      ]
+    }
+  },
+  "pooled": {
+    "denominator": 14134,
+    "hits_above_98_refusal": 11725,
+    "refusals_above_90_recall": 13619,
+    "default": {
+      "cutoff": 0.0,
+      "refusal": 13454,
+      "recall": 13012,
+      "both_missing": 7044,
+      "refusal_ci95": [
+        94.83,
+        95.54
+      ],
+      "recall_ci95": [
+        91.42,
+        92.68
+      ]
+    },
+    "strict": {
+      "cutoff": 2.05,
+      "refusal": 13881,
+      "recall": 11540,
+      "both_missing": 7065,
+      "refusal_ci95": [
+        97.99,
+        98.43
+      ],
+      "recall_ci95": [
+        80.75,
+        82.55
+      ]
+    }
+  }
+}

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6.0
+
+- Add the opt-in local `SemanticSelector` and a trained rank-12 adapter. The existing tree selector remains dependency-free. The new policy returns a margin and original note indices.
+- Evaluate both policies on the same complete, partially supported and unsupported pools. Publish separate operating points and threshold bounds.
+- Reuse SIMD broadcasts across eight documents on eligible sparse rows. Hoist bounds checks in the dense batch loop.
+- Check model bytes before parsing. Exercise input permutations, segment control IDs and missing-source cases on the loaded model.
+
 ## 1.5.0
 
 - Expand the two-source training set to 46,302 questions. Preserve calibration and evaluation pools. Change the default partial cutoff from 0.072 to 0.076. Recheck selection rates before upgrading.

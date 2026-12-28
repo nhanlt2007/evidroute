@@ -68,6 +68,24 @@ The first frontier command sweeps the fixed 1.5 model on the 1,067 remaining que
 
 The [pooled sweep](pooled.json) uses the same procedure over the three 2,000-question slices and holdout_13. It checks both policies directly, preserving the original permutation seeds. With recall above 90%, the best refusal was 13,448/14,134 (95.15%). With refusal above 98%, the best recall was 11,286/14,134 (79.85%). The validation set and its overlapping slices are excluded. Varying this cutoff alone cannot meet both goals on this replay.
 
+### Semantic pair verifier
+
+[Setup and limits](../models/README.md) · [Adapter training](train_semantic.py) · [Replay](eval_semantic.py) · [Aggregate results](semantic.json)
+
+Start with the files from the two-source protocol and the three pinned MiniLM files in the setup guide. The first pass uses all 46,302 fitting questions. For each labeled pair, remove one supporting title, alternating by index. Pair the survivor with the first distractor in the seeded digest order. For the second pass reverse the survivor, score its four distractor pairs using the original trees in full precision, and keep the hardest wrong pair only if it scores at least −4. This yields 13,505 training questions.
+
+Freeze the six-layer MiniLM base. Train rank-12 updates on query, value, attention output and feed-forward output weights, plus the new binary head. Use AdamW, seed 42, and two learning-rate schedules on Apple MPS. Training a new adapter may produce different bytes on another device. Reproduction of the public scores uses the shipped, hash-pinned adapter. A separately trained artifact requires independent review and a new digest before deployment.
+
+The 5,357 validation questions informed the choice of training pass, logit weight and two cutoffs. Freeze all three before replaying the 7,067 questions from the four previously reported slices. Use the original permutations and five documents per trial. The cross-encoder sees only the question and the current candidate pair. Count recall on complete pools and refusals on each of two partial pools. The evaluator batches up to 16 questions, including four trials per question. Bootstrap intervals resample whole questions. The two frontier fields in the JSON are post-hoc bounds for changing a single score threshold on the frozen model. They are not operating points selected for deployment. The replay excludes generation, token savings and latency claims.
+
+```sh
+python -m pip install '.[public-bench,semantic]'
+export HF_HUB_OFFLINE=1 TOKENIZERS_PARALLELISM=false
+python benchmarks/eval_semantic.py .cache/hotpot.parquet .cache/train.parquet .cache/extra.parquet .cache/minilm models/relation.safetensors --device mps --workers 8
+# Optional retraining on Apple MPS
+python benchmarks/train_semantic.py .cache/hotpot.parquet .cache/train.parquet .cache/extra.parquet .cache/minilm .cache/rebuilt.safetensors
+```
+
 ### Batch comparison
 
 The seeded workload compares complete Python return values. Rust uses eight Rayon threads. NumPy uses the single-thread settings above. The direct vectorized baseline reconstructs the projection. The optimized NumPy reference uses the same cached inverse triangular factor as Rust on these well-conditioned inputs. Rust also validates inputs and switches to direct residual evaluation near the span. The raw comparison includes copying, normalization and Python return conversion. The prepared comparison normalizes the query matrix once per implementation and reports preparation separately. Both paths recompute every dot product. All implementations must agree within 1e-10. The batch measures geometry only and excludes the text selector.
@@ -76,6 +94,8 @@ The seeded workload compares complete Python return values. Rust uses eight Rayo
 Run `python benchmarks/matrix.py` under the same thread settings to isolate the packed output path. Each implementation returns a float64 matrix with 1,024 rows and three columns. The five-source case matches the candidate count of the text selector. The 32-source case retains the original batch size. These timings cover a single fixed corpus per batch, after preparing the query matrix. The direct NumPy baseline explicitly materializes residual vectors. The optimized QR baseline computes their norms from coordinates. Compare both, as the faster baseline depends on the BLAS library and workload.
 
 Run `python benchmarks/sparse.py` for a separate synthetic sparse workload. Each row has 16 active coordinates sampled without replacement. The optimized NumPy reference gathers the same coordinates and uses `einsum` before applying the cached QR transform. The dense reference computes every coordinate. All three paths return equivalent columns. Report both speed ratios separately. Warm timings exclude the one-time transpose of document coefficients and preparation of sparse queries.
+
+The [equal-limit rerun](equal_threads.json) repeats `matrix.py` and `sparse.py` with all four thread settings above set to 8. Libraries may use fewer threads. This additional run keeps the same seed and input sizes.
 
 ## Vietnamese passage retrieval
 

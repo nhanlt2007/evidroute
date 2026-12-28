@@ -1,15 +1,15 @@
-# EvidRoute 1.5.0 · HotpotQA · distractor validation
+# EvidRoute 1.6.0 · HotpotQA · distractor validation
 
 80 unsupported calibration cases. 120 disjoint test questions, each evaluated with and without the two labeled sources. α = 0.05.
 
 | Policy | Abstain on unsupported | Answerable released | Citation precision | Citation recall | Context saved | P50 µs | P99 µs |
 | :-- | --: | --: | --: | --: | --: | --: | --: |
-| RAG · all five | 0.00% | 120/120 | 20.00% | 100.00% | 0.00% | 4.166 | 12.25 |
-| EvidRoute · geometry | 98.33% | 21/120 | 76.09% | 14.58% | 97.27% | 33.292 | 52.333 |
-| BGE · top two | 0.00% | 120/120 | 44.38% | 88.75% | 62.06% | 138902.375 | 167361.625 |
-| BGE + null calibration | 94.17% | 82/120 | 83.15% | 61.67% | 87.96% | 138927.584 | 167387.541 |
+| RAG · all five | 0.00% | 120/120 | 20.00% | 100.00% | 0.00% | 4.208 | 7.708 |
+| EvidRoute · geometry | 98.33% | 21/120 | 76.09% | 14.58% | 97.27% | 35.0 | 55.916 |
+| BGE · top two | 0.00% | 120/120 | 44.38% | 88.75% | 62.06% | 139484.833 | 162149.374 |
+| BGE + null calibration | 94.17% | 82/120 | 83.15% | 61.67% | 87.96% | 139510.333 | 162174.915 |
 
-BGE median time / EvidRoute median time = **4172.24×**. E5 vectors are cached for all policies. BGE adds pair tokenization and cross-encoder inference on MPS. EvidRoute includes fitting the five-vector basis and applying the guard.
+BGE median time / EvidRoute median time = **3985.28×**. E5 vectors are cached for all policies. BGE adds pair tokenization and cross-encoder inference on MPS. EvidRoute includes fitting the five-vector basis and applying the guard.
 
 This is a paired evidence-selection test. Gold titles define support. Removing them creates synthetic negatives that may contain alternative evidence. Every selected title counts as a citation, including on negatives. Abstentions reduce recall. Savings count E5 passage tokens across all cases, including rejected requests. No answer generation is measured.
 
@@ -46,16 +46,27 @@ Each question runs twice, each time with one gold title and four distractors. Bo
 
 Token totals and timings exclude partial trials. The strict replay tightens only the partial cutoff and keeps the complete-pool denominator unchanged. The independent, post_freeze and fresh slices appeared in 1.2. See the [sampling protocol](README.md#two-source-text-selector).
 
+### Optional semantic verifier
+
+The local MiniLM adapter scores shortlisted pairs. Both operating points use the same five current notes. Score cutoffs were chosen on validation. The pooled replay excludes validation. See [counts and intervals](semantic.json) and [training details](README.md#semantic-pair-verifier).
+
+| Slice | Setting | Cutoff | Missing one · refusal | Both present · recall | Both missing · refusal |
+| :-- | :-- | --: | --: | --: | --: |
+| validation | default | 0.0 | 95.22% | 90.66% | 99.61% |
+| validation | strict | 2.05 | 98.32% | 79.81% | 99.93% |
+| pooled | default | 0.0 | 95.19% | 92.06% | 99.67% |
+| pooled | strict | 2.05 | 98.21% | 81.65% | 99.97% |
+
 ## Batch scoring
 
 1,024 float64 queries × 768 dimensions, 32 cached sources. Times cover a whole batch including Python conversion. Five warm-ups and 100 timed batches per implementation.
 
 | Implementation | P50 µs | P99 µs | P50 / Rust |
 | :-- | --: | --: | --: |
-| numpy_loop | 6939.062 | 7323.5 | 10.36× |
-| numpy_batch | 2928.583 | 3167.084 | 4.37× |
-| numpy_qr | 505.708 | 584.167 | 0.75× |
-| rust | 669.979 | 1222.042 | 1.00× |
+| numpy_loop | 6776.959 | 7265.917 | 9.58× |
+| numpy_batch | 2960.521 | 3635.709 | 4.19× |
+| numpy_qr | 523.438 | 650.667 | 0.74× |
+| rust | 707.062 | 1269.291 | 1.00× |
 
 ### Reusing a fixed query matrix
 
@@ -63,17 +74,17 @@ Prepare once per input, then rescore against compatible corpora. Both prepared i
 
 | Phase | Rust P50 / P99 µs | NumPy QR P50 / P99 µs | NumPy / Rust P50 |
 | :-- | --: | --: | --: |
-| prepare | 844.354 / 1334.208 | 697.917 / 754.958 | 0.83× |
-| prepared | 250.188 / 330.375 | 271.521 / 334.417 | 1.09× |
+| prepare | 944.104 / 1325.709 | 699.458 / 828.167 | 0.74× |
+| prepared | 214.855 / 303.666 | 290.333 / 400.875 | 1.35× |
 
 Additional prepared baselines use the same pre-normalized queries and reconstruct the projection directly.
 
 | Prepared implementation | P50 µs | P99 µs | P50 / Rust |
 | :-- | --: | --: | --: |
-| numpy_loop_prepared | 5834.979 | 6142.125 | 23.32× |
-| numpy_batch_prepared | 1909.251 | 2062.292 | 7.63× |
-| numpy_prepared | 271.521 | 334.417 | 1.09× |
-| rust_prepared | 250.188 | 330.375 | 1.00× |
+| numpy_loop_prepared | 5569.124 | 5906.042 | 25.92× |
+| numpy_batch_prepared | 2033.25 | 2480.583 | 9.46× |
+| numpy_prepared | 290.333 | 400.875 | 1.35× |
+| rust_prepared | 214.855 | 303.666 | 1.00× |
 
 ### Prepared matrix output
 
@@ -81,8 +92,8 @@ Additional prepared baselines use the same pre-normalized queries and reconstruc
 
 | Sources | Rust P50 / P99 µs | Direct NumPy P50 / P99 µs | NumPy QR P50 / P99 µs | Direct / Rust | QR / Rust |
 | :-- | --: | --: | --: | --: | --: |
-| 5 | 54.625 / 92.208 | 1922.625 / 2115.458 | 437.25 / 537.25 | 35.20× | 8.00× |
-| 32 | 211.459 / 267.667 | 1833.021 / 1993.125 | 244.438 / 310.166 | 8.67× | 1.16× |
+| 5 | 60.771 / 139.791 | 2000.417 / 2295.333 | 485.479 / 677.917 | 32.92× | 7.99× |
+| 32 | 194.021 / 263.5 | 2070.417 / 2415.875 | 255.312 / 320.541 | 10.67× | 1.32× |
 
 ### Prepared sparse queries
 
@@ -90,7 +101,7 @@ Additional prepared baselines use the same pre-normalized queries and reconstruc
 
 | Sources × dimensions | Rust | Dense QR | Sparse QR | vs dense QR | vs sparse QR |
 |---|---:|---:|---:|---:|---:|
-| 5 × 768 | 42.459 | 448.458 | 193.0 | 10.56× | 4.55× |
-| 32 × 768 | 72.874 | 244.23 | 446.062 | 3.35× | 6.12× |
-| 5 × 8192 | 46.75 | 1279.312 | 193.625 | 27.36× | 4.14× |
-| 32 × 8192 | 84.104 | 2108.292 | 494.917 | 25.07× | 5.88× |
+| 5 × 768 | 41.416 | 457.021 | 195.438 | 11.03× | 4.72× |
+| 32 × 768 | 57.729 | 239.417 | 438.583 | 4.15× | 7.60× |
+| 5 × 8192 | 46.792 | 1248.146 | 196.959 | 26.67× | 4.21× |
+| 32 × 8192 | 63.895 | 2181.667 | 480.812 | 34.14× | 7.53× |
