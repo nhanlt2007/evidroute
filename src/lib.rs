@@ -117,6 +117,17 @@ mod bindings {
             }
             Ok(py.detach(|| self.0.prepared(&batch.rows)))
         }
+        fn score_packed<'py>(
+            &self,
+            py: Python<'py>,
+            batch: &QueryBatch,
+        ) -> PyResult<Bound<'py, pyo3::types::PyBytes>> {
+            if batch.dimension != self.0.dimension() {
+                return Err(PyValueError::new_err("wrong query dimension"));
+            }
+            let packed = py.detach(|| self.0.packed(&batch.rows));
+            Ok(pyo3::types::PyBytes::new(py, &packed))
+        }
         fn score_batch(
             &self,
             py: Python<'_>,

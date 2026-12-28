@@ -129,8 +129,8 @@ def test_partial_benchmark_totals():
 def test_strict_replay_matches_direct_scoring():
     for q in (QUESTION, "What is Pizza?", "Where is York?", "New York State"):
         regular = select_pair(q, NOTES)
-        strict = select_pair(q, NOTES, partial_alpha=0.02)
-        assert strict.indices == (regular.indices if regular.partial_p_value <= 0.02 else ())
+        strict = select_pair(q, NOTES, partial_alpha=0.025)
+        assert strict.indices == (regular.indices if regular.partial_p_value <= 0.025 else ())
 
 
 def test_direct_selection_has_no_history_dependency(monkeypatch):
@@ -144,3 +144,14 @@ def test_direct_selection_has_no_history_dependency(monkeypatch):
     select_pair(QUESTION, NOTES)
     assert select_pair(QUESTION, missing) == first
     assert first.abstain
+
+
+def test_sentence_support_is_symmetric_and_handles_empty_tokens():
+    notes = [*NOTES[:3], "New York (city)\n!!!", "York\nA city... In England."]
+    rows = pairs._sentence_support(QUESTION, notes)
+    assert len(rows) == 10 and all(len(row) == 149 for row in rows)
+    for permutation in itertools.permutations(range(5)):
+        alternate = pairs._sentence_support(QUESTION, [notes[i] for i in permutation])
+        order = list(itertools.combinations(range(5), 2))
+        for expected, pair in zip(alternate, itertools.combinations(permutation, 2), strict=True):
+            assert expected == rows[order.index(tuple(sorted(pair)))]

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.0
+
+- Compare sentence-level evidence and alternative titles in the two-source selector. Retrain the numeric model and change the default partial cutoff from 0.08 to 0.072. Existing applications should recheck release rates.
+- Score five-source pools with a four-query SIMD tile and expose `Evidence.score_matrix` for read-only packed results. Keep the tuple API unchanged.
+- Measure prepared matrix performance against direct NumPy projection and optimized NumPy QR on five and 32 sources.
+
 ## 1.3.0
 
 - Retrain direct two-source selection with pair comparisons against the other three notes. Change the default partial cutoff from 0.085 to 0.08. Selections and p-values may change.

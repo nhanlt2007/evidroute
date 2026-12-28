@@ -1,4 +1,4 @@
-"""Post-hoc threshold diagnostic for the fixed 1.3 model, independent of pin_pair."""
+"""Post-hoc threshold diagnostic for the fixed 1.4 model, independent of pin_pair."""
 
 import argparse
 import json
@@ -6,7 +6,7 @@ from collections import Counter
 from pathlib import Path
 
 import numpy as np
-from eval_pairs import remaining
+from eval_pairs import STRICT_ALPHA, remaining
 from eval_public import sample
 from evidroute import select_pair
 from train_pairs import VALIDATION_SIZE
@@ -28,21 +28,51 @@ def frontier(hits, releases, total):
     )
 
 
+def interval(counts):
+    """Resample whole questions so the two missing-source trials stay together."""
+    a = np.asarray(counts, dtype=np.float64)
+    rng = np.random.default_rng(42)
+    means = []
+    for _ in range(100):
+        samples = rng.integers(0, len(a), size=(100, len(a)))
+        means.extend(a[samples].mean(axis=1) * 50)
+    return np.round(np.percentile(means, [2.5, 97.5]), 2).tolist()
+
+
 def sweep(rows):
     hits, releases = Counter(), Counter()
+    policies = {"default": {}, "strict": {"partial_alpha": STRICT_ALPHA}}
+    measurements = {k: {"refusal": [], "recall": []} for k in policies}
     for i, (question, docs) in enumerate(rows):
+        for counters in measurements.values():
+            counters["refusal"].append(0)
+            counters["recall"].append(0)
         for trial, pool in enumerate((range(5), [0, 2, 3, 4, 5], [1, 2, 3, 4, 5])):
             ids = np.random.default_rng(2027 + i).permutation(pool)
             # Keep the no-source gate fixed. With 1,000 nulls, 0.999999
             # includes every attainable partial p-value strictly below 1.
             decision = select_pair(question, [docs[k] for k in ids], partial_alpha=0.999999)
+            for key, options in policies.items():
+                result = select_pair(question, [docs[k] for k in ids], **options)
+                if trial:
+                    measurements[key]["refusal"][-1] += int(result.abstain)
+                else:
+                    measurements[key]["recall"][-1] += sum(
+                        int(ids[j] < 2) for j in result.indices
+                    )
             if decision.abstain:
                 continue
             if trial:
                 releases[decision.partial_p_value] += 1
             else:
                 hits[decision.partial_p_value] += sum(int(ids[j] < 2) for j in decision.indices)
-    return frontier(hits, releases, 2 * len(rows))
+    out = frontier(hits, releases, 2 * len(rows))
+    for key, counters in measurements.items():
+        out[key] = {
+            name: {"count": sum(values), "ci95_pct": interval(values)}
+            for name, values in counters.items()
+        }
+    return out
 
 
 if __name__ == "__main__":

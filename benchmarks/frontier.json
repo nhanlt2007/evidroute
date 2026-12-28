@@ -1,0 +1,37 @@
+{
+  "denominator": 2134,
+  "hits_above_98_refusal": 1648,
+  "refusals_above_90_recall": 2029,
+  "default": {
+    "refusal": {
+      "count": 2001,
+      "ci95_pct": [
+        92.69,
+        94.8
+      ]
+    },
+    "recall": {
+      "count": 1960,
+      "ci95_pct": [
+        90.11,
+        93.39
+      ]
+    }
+  },
+  "strict": {
+    "refusal": {
+      "count": 2094,
+      "ci95_pct": [
+        97.56,
+        98.69
+      ]
+    },
+    "recall": {
+      "count": 1618,
+      "ci95_pct": [
+        73.15,
+        78.4
+      ]
+    }
+  }
+}

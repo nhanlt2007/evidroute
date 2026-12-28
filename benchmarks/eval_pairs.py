@@ -11,7 +11,7 @@ from eval_public import E5, sample
 from evidroute import select_pair
 from train_pairs import VALIDATION_SIZE
 
-STRICT_ALPHA = 0.02
+STRICT_ALPHA = 0.025
 
 
 def evaluate(rows, indices, tokenizer):

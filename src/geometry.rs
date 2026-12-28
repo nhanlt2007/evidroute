@@ -81,10 +81,10 @@ fn cosine(a: &[f64], b: &[f64]) -> f64 {
 
 #[cfg(feature = "pyo3")]
 #[inline]
-fn tile_dot(docs: &[Vec<f64>; 4], queries: [&Vec<f64>; 4]) -> [[f64; 4]; 4] {
+fn tile_dot<const K: usize>(docs: &[Vec<f64>; K], queries: [&Vec<f64>; 4]) -> [[f64; K]; 4] {
     let parts = queries.map(|r| r.as_chunks::<2>());
     let sources = docs.each_ref().map(|r| r.as_chunks::<2>());
-    let mut dots = [[f64x2::splat(0.); 4]; 4];
+    let mut dots = [[f64x2::splat(0.); K]; 4];
     for i in 0..sources[0].0.len() {
         let columns = sources.map(|d| f64x2::from_array(d.0[i]));
         for (row, part) in dots.iter_mut().zip(parts) {
@@ -225,20 +225,48 @@ impl Space {
         out
     }
 
+    /// Packed native-endian triples. Each worker writes only to its own output slice.
+    #[cfg(feature = "pyo3")]
+    pub(crate) fn packed(&self, rows: &[Vec<f64>]) -> Vec<u8> {
+        let mut out = vec![0u8; rows.len() * 24];
+        rows.par_chunks(4)
+            .zip(out.par_chunks_mut(4 * 24))
+            .with_min_len(4)
+            .for_each(|(tile, dest)| {
+                let mut scores = [(0., 0., 0); 4];
+                self.write_tile(tile, &mut scores[..tile.len()]);
+                for (row, (residual, cosine, index)) in
+                    dest.as_chunks_mut::<24>().0.iter_mut().zip(scores)
+                {
+                    row[..8].copy_from_slice(&residual.to_ne_bytes());
+                    row[8..16].copy_from_slice(&cosine.to_ne_bytes());
+                    row[16..].copy_from_slice(&(index as f64).to_ne_bytes());
+                }
+            });
+        out
+    }
+
     #[cfg(feature = "pyo3")]
     pub(crate) fn write_tile(&self, tile: &[Vec<f64>], output: &mut [(f64, f64, usize)]) {
         let mut cosines = [[0.; MAX_DOCS]; 4];
         if let [a, b, c, d] = tile {
-            let (blocks, rest) = self.docs.as_chunks::<4>();
-            for (j, docs) in blocks.iter().enumerate() {
-                let scores = tile_dot(docs, [a, b, c, d]);
-                for (row, s) in cosines.iter_mut().zip(scores) {
-                    row[4 * j..4 * j + 4].copy_from_slice(&s);
+            // Score the common five-note retrieval pool without a scalar fifth column.
+            if let Ok(docs) = <&[Vec<f64>; 5]>::try_from(self.docs.as_slice()) {
+                for (row, scores) in cosines.iter_mut().zip(tile_dot(docs, [a, b, c, d])) {
+                    row[..5].copy_from_slice(&scores);
                 }
-            }
-            for (offset, doc) in rest.iter().enumerate() {
-                for (row, x) in cosines.iter_mut().zip(tile) {
-                    row[4 * blocks.len() + offset] = cosine(doc, x);
+            } else {
+                let (blocks, rest) = self.docs.as_chunks::<4>();
+                for (j, docs) in blocks.iter().enumerate() {
+                    let scores = tile_dot(docs, [a, b, c, d]);
+                    for (row, s) in cosines.iter_mut().zip(scores) {
+                        row[4 * j..4 * j + 4].copy_from_slice(&s);
+                    }
+                }
+                for (offset, doc) in rest.iter().enumerate() {
+                    for (row, x) in cosines.iter_mut().zip(tile) {
+                        row[4 * blocks.len() + offset] = cosine(doc, x);
+                    }
                 }
             }
         } else {

@@ -138,6 +138,15 @@ class Evidence:
             return Alignment(*self._space.score_buffer(view.tobytes(), view.itemsize))
         return Alignment(*self._space.score(vector))
 
+    def score_matrix(self, queries: _native.QueryBatch) -> memoryview:
+        """Return read-only float64 triples for a prepared batch, without per-row tuples.
+
+        Columns are residual, cosine and zero-based nearest index. All indices
+        are below 128 and exactly representable. NumPy can view the result with asarray.
+        """
+        data = self._space.score_packed(queries)
+        return memoryview(data).cast("d", shape=(len(data) // 24, 3))
+
     def score_batch(self, vectors) -> list[tuple[float, float, int]]:
         """Score a native float32/64 matrix. Return residual, cosine, row index in input order."""
         if isinstance(vectors, _native.QueryBatch):

@@ -13,6 +13,7 @@ import numpy as np
 from batch import batch
 from eval_public import CAL, TEST, public
 from evidroute import ConformalGuard, Evidence
+from matrix import compare
 
 HERE = Path(__file__).resolve().parent
 
@@ -154,7 +155,7 @@ def report(rows, speed, device):
             "",
             "## Two-source text selector",
             "",
-            "Separate run from [pairs.json](pairs.json). Five English title/body passages per pool. Validation includes the original and diagnostic subsets and informed the choice of α = 0.015. The independent, post_freeze and fresh groups use separate ranges of a second shard. The partial-evidence cutoff is 0.08. The 1.3 holdout uses remaining title-disjoint questions. P50 and P99 include parsing and scoring, excluding the first model load.",
+            "Separate run from [pairs.json](pairs.json). Five English title/body passages per pool. Validation includes the original and diagnostic subsets and informed the choice of α = 0.015. The independent, post_freeze and fresh groups use separate ranges of a second shard. The partial-evidence cutoff is 0.072. The 1.3 holdout uses remaining title-disjoint questions. P50 and P99 include parsing and scoring, excluding the first model load.",
             "",
             "| Pool | Refusal | Precision | Recall | Both sources | Context saved | P50 µs | P99 µs |",
             "| :-- | --: | --: | --: | --: | --: | --: | --: |",
@@ -171,7 +172,7 @@ def report(rows, speed, device):
             "",
             "Each question runs twice, each time with one gold title and four distractors. Both policies receive only the question and five current notes. Neither uses a prior selection. Recall uses complete pools. Each pair of columns belongs to a single operating point.",
             "",
-            "| Pool | Partial trials | Refusal · 0.08 | Recall · 0.08 | Refusal · 0.02 | Recall · 0.02 |",
+            "| Pool | Partial trials | Refusal · 0.072 | Recall · 0.072 | Refusal · 0.025 | Recall · 0.025 |",
             "| :-- | --: | --: | --: | --: | --: |",
         ]
         for name, r in counts.items():
@@ -223,6 +224,21 @@ def report(rows, speed, device):
     for key in ("numpy_loop_prepared", "numpy_batch_prepared", "numpy_prepared", "rust_prepared"):
         p, t = speed[key]
         out.append(f"| {key} | {p} | {t} | {p / speed['rust_prepared'][0]:.2f}× |")
+    if "matrix" in speed:
+        out += [
+            "",
+            "### Prepared matrix output",
+            "",
+            "1,024 normalized queries × 768 dimensions. Float64 in and out. The Rust timer includes converting the read-only result to a NumPy view. Both NumPy baselines return the same three columns. Each run checks absolute error ≤ 1e-10. Source fitting, query normalization and text selection are excluded.",
+            "",
+            "| Sources | Rust P50 / P99 µs | Direct NumPy P50 / P99 µs | NumPy QR P50 / P99 µs | Direct / Rust | QR / Rust |",
+            "| :-- | --: | --: | --: | --: | --: |",
+        ]
+        for n, timings in speed["matrix"].items():
+            rust, direct, qr = (timings[k] for k in ("rust", "direct", "qr"))
+            out.append(
+                f"| {n} | {rust[0]} / {rust[1]} | {direct[0]} / {direct[1]} | {qr[0]} / {qr[1]} | {direct[0] / rust[0]:.2f}× | {qr[0] / rust[0]:.2f}× |"
+            )
     return "\n".join(out) + "\n"
 
 
@@ -237,6 +253,7 @@ def main():
     cases = public(args.hotpot, args.device) if args.hotpot else offline()
     rows = evaluate(cases)
     speed = batch()
+    speed["matrix"] = {str(n): compare(n) for n in (5, 32)}
     rendered = report(rows, speed, args.device)
     print(rendered)
     if args.write:

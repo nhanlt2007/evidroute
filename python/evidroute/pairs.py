@@ -172,7 +172,177 @@ def features(question, docs):
         row.extend(links)
     for row, contrast in zip(result, _contrast(question, docs), strict=True):
         row.extend(contrast)
+    for row, support in zip(result, _sentence_support(question, docs), strict=True):
+        row.extend(support)
     return result
+
+
+def _sentence_support(question, docs):
+    """Score whether one sentence connects the question to the peer title.
+
+    Also measure how often competing notes cover the same phrases. No
+    collection statistics, retrieval order or previous questions enter here.
+    """
+    q = words(question)
+
+    def grams(seq):
+        return {
+            tuple(seq[i : i + n])
+            for n in (1, 2, 3)
+            for i in range(len(seq) - n + 1)
+            if any(k not in STOP for k in seq[i : i + n])
+        }
+
+    qg = grams(q)
+
+    def tokens(s):
+        return {k[:6] for k in words(s) if k not in STOP and len(k) > 1}
+
+    content = tokens(question)
+
+    def parse(d):
+        h, b = d.split("\n", 1)
+        title = h.split(" (")[0]
+        wt = words(title)
+        wb = words(b)
+        ts = tokens(title)
+        full = tokens(h)
+        sent = [tokens(s) for s in re.split(r"[.?!]\s+", b) if s.strip()]
+        sent = sent or [set()]
+        parts = set.union(*sent)
+        bg = grams(wb)
+        tg = grams(wt)
+        names = {s for s in re.findall(r"\b[A-Z0-9]\w*", b) if s.lower() not in STOP}
+        hits = [len(s & content) for s in sent]
+        norm = math.sqrt(1 + len(wb))
+        return (
+            ts,
+            parts,
+            sent,
+            tg,
+            bg,
+            full,
+            names,
+            [
+                len(wb),
+                len(sent),
+                len(qg & bg) / norm,
+                len(qg & tg),
+                len((qg & bg) - tg) / norm,
+                len(content & parts) / norm,
+                len(ts - content),
+                len(names) / norm,
+                len(parts) / norm,
+                max(hits),
+                sum(hits),
+                sum(v > 0 for v in hits),
+                len(full - ts - content),
+            ],
+        )
+
+    notes = [parse(d) for d in docs]
+
+    # The two directions model opposite orders of the reasoning chain.
+    def directed(a, b):
+        title, body, sentences, title_phrases, body_phrases, full, _, _ = a
+        peer_title, peer_body, _, peer_title_phrases, peer_phrases, _, _, _ = b
+        return [
+            len((body & peer_title) - title),
+            len(body & peer_title) / max(1, len(peer_title)),
+            len(peer_title - body),
+            len(peer_title - body - content),
+            len((full - title) - content - peer_body),
+            len((full - title) & (content | peer_body)),
+            len((title_phrases & peer_phrases) - qg),
+            len((title_phrases & qg) - peer_phrases),
+            len((qg & body_phrases) - peer_phrases - title_phrases),
+            len((qg & body_phrases) - peer_phrases - peer_title_phrases - title_phrases),
+            len((content & body) - title - peer_title - peer_body),
+            len((content & body) - title - peer_body),
+            max(len(s & peer_title) for s in sentences),
+            max(len(s & content - title - peer_body) for s in sentences),
+            max([len(s & content) for s in sentences if s & peer_title] + [0]),
+            max(
+                [len(s & content - title - peer_title) for s in sentences if s & peer_title] + [0]
+            ),
+            max([len(s & content - peer_body) for s in sentences if s & peer_title] + [0]),
+            max([len(s & peer_body - content - title) for s in sentences if s & content] + [0]),
+            max([len(s & (content | peer_title)) for s in sentences]),
+            len(set.union(*(s for s in sentences if s & content), set()) & peer_title),
+            len((body & peer_title) - content),
+            len(content & title - peer_body),
+            len(body - peer_body - content),
+        ]
+
+    out = []
+    for i, j in itertools.combinations(range(5), 2):
+        a, b = notes[i], notes[j]
+        rest = [note for idx, note in enumerate(notes) if idx not in (i, j)]
+        heads = set.union(*(note[0] for note in rest))
+        allterms = set.union(*(note[1] for note in rest))
+        common = set.intersection(*(note[1] for note in rest))
+        altgrams = set.union(*(note[4] for note in rest))
+        title, body, sentences, title_grams, body_grams, full_title, names, _ = a
+        (
+            peer_title,
+            peer_body,
+            peer_sentences,
+            peer_grams,
+            peer_body_grams,
+            peer_full_title,
+            peer_names,
+            _,
+        ) = b
+        cross = (title & peer_body) | (peer_title & body)
+        peer_unique = (peer_body & content) - body
+        unique = (body & content) - peer_body
+        scores = [
+            len((body | peer_body) & content - common),
+            len(common & content),
+            len(common - content),
+            *sorted((len(common & title), len(common & peer_title))),
+            len(content & heads - (body | peer_body)),
+            len(content & allterms - title - peer_title),
+            len(cross - common),
+            len((body & peer_body) - content - allterms),
+            len((body & peer_body) - content - title - peer_title - allterms),
+            len((names & peer_names) - set.union(*(w[6] for w in rest))),
+            len((body_grams & peer_body_grams) - qg - altgrams),
+            len((body_grams & peer_body_grams) - qg - altgrams - title_grams - peer_grams),
+            len((body_grams | peer_body_grams) & qg - altgrams),
+            len(qg & altgrams - (body_grams | peer_body_grams)),
+            len(qg & altgrams - (title_grams | peer_grams)),
+            len(qg & altgrams),
+            len((body_grams & peer_body_grams) & qg - altgrams),
+            len((title_grams | peer_grams) & qg - altgrams),
+            len(
+                (full_title | peer_full_title) - (title | peer_title | content | body | peer_body)
+            ),
+            len((body | peer_body) & content - allterms - title - peer_title),
+            len(unique | peer_unique),
+            min(len(unique), len(peer_unique)),
+            max(len(unique), len(peer_unique)),
+            len(
+                set.union(*(w for w in sentences if w & unique), set())
+                & set.union(*(w for w in peer_sentences if w & peer_unique), set()) - content
+            ),
+        ]
+
+        for c, d in zip(directed(a, b), directed(b, a), strict=True):
+            scores.extend((min(c, d), max(c, d)))
+        for c, d, *alt in zip(a[-1], b[-1], *(w[-1] for w in rest), strict=True):
+            scores.extend(
+                (
+                    min(c, d),
+                    max(c, d),
+                    min(c, d) - max(alt),
+                    max(c, d) - min(alt),
+                    max(alt) - min(alt),
+                    math.fsum(alt),
+                )
+            )
+        out.append(scores)
+    return out
 
 
 def _prefixes(s):
@@ -471,7 +641,7 @@ def _predict(model, row):
 
 
 def select_pair(
-    question: str, candidates: list[str], *, alpha: float = 0.015, partial_alpha: float = 0.08
+    question: str, candidates: list[str], *, alpha: float = 0.015, partial_alpha: float = 0.072
 ) -> PairDecision:
     """Choose two of five distinct authorized English notes, each 'title\\nbody'.
 
@@ -550,7 +720,7 @@ class PairPlan:
 
 
 def pin_pair(
-    question: str, candidates: list[str], *, alpha: float = 0.015, partial_alpha: float = 0.08
+    question: str, candidates: list[str], *, alpha: float = 0.015, partial_alpha: float = 0.072
 ) -> PairPlan:
     """Pin a choice before reranking or refetching. Never substitute another document."""
     notes = _snapshot(candidates)

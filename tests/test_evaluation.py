@@ -94,3 +94,22 @@ def test_cutoff_sweep_applies_ties_and_strict_targets(runner):
     assert stats["hits_above_98_refusal"] == 90
     assert stats["refusals_above_90_recall"] == 98
     assert frontier(Counter(), Counter(), 10)["refusals_above_90_recall"] is None
+
+
+def test_direct_cutoffs_match_archived_replay(runner):
+    import json
+
+    from frontier import interval
+
+    archive = json.loads((runner.HERE / "pairs.json").read_text())["holdout_13"]
+    sweep = json.loads((runner.HERE / "frontier.json").read_text())
+    assert sweep["denominator"] == 2 * archive["queries"]
+    for key, refusal, hits in (
+        ("default", "partial_refusals", "hits"),
+        ("strict", "strict_refusals", "strict_hits"),
+    ):
+        assert sweep[key]["refusal"]["count"] == archive[refusal]
+        assert sweep[key]["recall"]["count"] == archive[hits]
+    assert interval([2, 2, 2]) == [100.0, 100.0]
+    assert interval([1, 1, 1]) == [50.0, 50.0]
+    assert interval([0, 0, 0]) == [0.0, 0.0]

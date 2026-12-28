@@ -19,7 +19,7 @@ notes = [
 decision = select_pair("Which state contains the birthplace of Grace Hopper?", notes)
 assert decision.indices == (0, 1)
 question = "Which state contains the birthplace of Grace Hopper?"
-strict = select_pair(question, notes, partial_alpha=0.02)
+strict = select_pair(question, notes, partial_alpha=0.025)
 assert strict.indices == (0, 1)
 missing = [*notes[1:], "London\nThe capital of England."]
 assert select_pair(question, missing).abstain
@@ -31,13 +31,13 @@ assert plan.resolve(question, notes[1:]).abstain
 assert select_pair("Which physicist received the Nobel Prize in 1921?", notes).abstain
 ```
 
-`select_pair` scores only the five notes in this call. It uses no stored source fingerprints or previous retrievals. The stricter `partial_alpha=0.02` setting discards more valid pairs. Compare [recall and refusal at each cutoff](../benchmarks/RESULTS.md#one-missing-source) before deployment.
+`select_pair` scores only the five notes in this call. It uses no stored source fingerprints or previous retrievals. The stricter `partial_alpha=0.025` setting discards more valid pairs. Compare [recall and refusal at each cutoff](../benchmarks/RESULTS.md#one-missing-source) before deployment.
 
 Stop before calling your generator if `decision.abstain` is true. Otherwise `decision.indices` contains two zero-based positions. Verify the resulting claims against those notes. A link between titles can be incidental.
 
 `pin_pair` makes its own selection from the original five notes. Treat the plan as private request state. After refetching or reranking, pass zero to five currently authorized notes to `resolve`. Indices refer to this new list. Reordering is fine. A change to either selected title or body, even whitespace, blocks release. A changed question raises `ValueError`. A rejected plan stays rejected. A plan cannot recover evidence already absent at initial retrieval.
 
-Each of the ten candidate pairs receives a score. Compare the maximum against 1,000 calibration maxima for each scenario, using `p = (1 + count(null >= best)) / 1001`. Reject ties, no content-word overlap, `p_value > alpha` (both sources absent) or `partial_p_value > partial_alpha` (one absent). The defaults `alpha=0.015` and `partial_alpha=0.08` reflect the validation trade-off. Lowering `partial_alpha` makes direct selection stricter and can reduce recall substantially. P-values do not estimate answer correctness. See the [training protocol](../benchmarks/README.md#two-source-text-selector).
+Each of the ten candidate pairs receives a score. Compare the maximum against 1,000 calibration maxima for each scenario, using `p = (1 + count(null >= best)) / 1001`. Reject ties, no content-word overlap, `p_value > alpha` (both sources absent) or `partial_p_value > partial_alpha` (one absent). The defaults `alpha=0.015` and `partial_alpha=0.072` reflect the validation trade-off. Lowering `partial_alpha` makes direct selection stricter and can reduce recall substantially. P-values do not estimate answer correctness. See the [training protocol](../benchmarks/README.md#two-source-text-selector).
 
 ## Reuse a query matrix
 
@@ -50,9 +50,14 @@ queries = prepare_queries(matrix)
 for docs in ([[1., 0.]], [[0., 1.]]):
     space = Evidence(docs)
     assert space.score_batch(queries) == space.score_batch(matrix)
+    scores = space.score_matrix(queries)
+    assert scores.readonly and scores.shape == (2, 3)
+    assert scores[0, 2] == 0
 ```
 
 Use `score_batch(matrix)` directly for a single pass. To evaluate multiple corpora against the same queries, `prepare_queries` copies and normalizes the inputs once. It accepts native float32 or float64, up to 65,536 rows, 8,192 columns and 8,388,608 elements. A prepared batch retains normalized float64 data until released. Later changes to the original array have no effect. Every call recomputes the projections.
+
+Use `score_matrix(queries)` to skip allocating Python tuples for every row. The returned read-only buffer has three native float64 columns in input order. Column 0 is the relative residual, column 1 is the nearest signed cosine and column 2 is the zero-based document index. The index fits exactly in float64 because the source limit is 128. Use `int(scores[i, 2])` for indexing. With NumPy, `np.asarray(scores)` views the buffer without a second copy. The buffer owns its storage after the prepared queries are released. It contains scores and indices, so handle it as private application data.
 
 ## Calibrate abstention
 

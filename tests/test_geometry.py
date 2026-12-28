@@ -267,3 +267,37 @@ def test_simd_tile_and_tail_against_scalar(shape):
     x[4] *= 1e290
     scalar = [astuple(space.score(row)) for row in x]
     assert space.score_batch(x) == space.score_batch(prepare_queries(x)) == scalar
+
+
+@pytest.mark.parametrize("sources", [1, 4, 5, 6, 32, 128])
+@pytest.mark.parametrize("rows", [1, 3, 4, 17])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_packed_matrix_exactness_and_ownership(sources, rows, dtype):
+    from evidroute import prepare_queries
+
+    rng = np.random.default_rng(286)
+    docs = rng.normal(size=(sources, 49)).astype(dtype)
+    if sources == 6:
+        docs[1] = docs[0]
+    space = Evidence(docs)
+    x = rng.normal(size=(rows, 49)).astype(dtype)
+    x[0] = docs[0]
+    prepared = prepare_queries(x)
+    expected = np.asarray(space.score_batch(prepared))
+    matrix = space.score_matrix(prepared)
+    assert matrix.readonly and matrix.shape == (rows, 3) and matrix.format == "d"
+    assert matrix.c_contiguous
+    with pytest.raises(TypeError):
+        matrix[0, 0] = 5.0
+    del prepared, space
+    np.testing.assert_array_equal(np.asarray(matrix), expected)
+
+
+def test_packed_rejects_incompatible_snapshot():
+    from evidroute import prepare_queries
+
+    space = Evidence([[1, 0]])
+    with pytest.raises(TypeError):
+        space.score_matrix(np.ones((1, 2)))
+    with pytest.raises(ValueError, match="dimension"):
+        space.score_matrix(prepare_queries(np.ones((2, 1))))

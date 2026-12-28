@@ -18,7 +18,7 @@ def build(x, y):
     from sklearn.ensemble import HistGradientBoostingClassifier
 
     clf = HistGradientBoostingClassifier(
-        max_iter=275,
+        max_iter=325,
         l2_regularization=1,
         max_leaf_nodes=20,
         early_stopping=False,
