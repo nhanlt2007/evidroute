@@ -241,3 +241,29 @@ def test_bad_prepared_inputs():
     for data, width, d in [(b"", 8, 1), (b"x", 8, 1), (b"x" * 16, 0, 0), (b"x" * 16, 8, 8193)]:
         with pytest.raises(ValueError):
             _native.QueryBatch(data, d, width)
+
+
+def test_inconsistent_length_rejected_before_copy():
+    class WrongLength(np.ndarray):
+        def __len__(self):
+            return 1
+
+    with pytest.raises(ValueError, match="128 passages"):
+        Evidence(np.ones((129, 2)).view(WrongLength))
+    with pytest.raises(ValueError, match="same dimension"):
+        Evidence([[1.0]]).score(np.ones(2).view(WrongLength))
+
+
+@pytest.mark.parametrize("shape", [(1, 1), (2, 5), (3, 7), (4, 8), (5, 127), (32, 768)])
+def test_simd_tile_and_tail_against_scalar(shape):
+    from dataclasses import astuple
+
+    from evidroute import prepare_queries
+
+    rng = np.random.default_rng(876)
+    space = Evidence(rng.normal(size=shape))
+    x = rng.normal(size=(37, shape[1]))
+    x[3] *= 1e-300
+    x[4] *= 1e290
+    scalar = [astuple(space.score(row)) for row in x]
+    assert space.score_batch(x) == space.score_batch(prepare_queries(x)) == scalar

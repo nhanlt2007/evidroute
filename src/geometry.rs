@@ -1,7 +1,7 @@
 //! Relative projection residual in a learned evidence span, plus a signed nearest-neighbor check.
 use nalgebra::{linalg::SVD, DMatrix};
 use rayon::prelude::*;
-use wide::f64x4;
+use wide::{f64x2, f64x4};
 
 type Result<T> = std::result::Result<T, &'static str>;
 pub const MAX_DOCS: usize = 128;
@@ -30,18 +30,23 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
 }
 
 pub(crate) fn unit(mut v: Vec<f64>, d: usize) -> Result<Vec<f64>> {
+    normalize(&mut v, d)?;
+    Ok(v)
+}
+
+pub(crate) fn normalize(v: &mut [f64], d: usize) -> Result<()> {
     if v.len() != d || d == 0 || d > MAX_DIM {
         return Err("invalid embedding dimension");
     }
     // Fast path when the squared norm is representable. Retry with scaling for
     // subnormals and overflow. Non-finite inputs cannot enter this fast path.
-    let sq = dot(&v, &v);
+    let sq = dot(v, v);
     if sq.is_normal() && sq > 0. {
         let factor = 1. / sq.sqrt();
-        for x in &mut v {
+        for x in v.iter_mut() {
             *x *= factor;
         }
-        return Ok(v);
+        return Ok(());
     }
     if !v.iter().all(|x| x.is_finite()) {
         return Err("non-finite embedding");
@@ -51,23 +56,23 @@ pub(crate) fn unit(mut v: Vec<f64>, d: usize) -> Result<Vec<f64>> {
     if scale == 0. {
         return Err("a zero vector has no direction");
     }
-    for x in &mut v {
+    for x in v.iter_mut() {
         *x /= scale;
     }
-    let n = dot(&v, &v).sqrt();
-    for x in &mut v {
+    let n = dot(v, v).sqrt();
+    for x in v.iter_mut() {
         *x /= n;
     }
-    Ok(v)
+    Ok(())
 }
 
-// Use the same accumulation order for a single normalized query and the SIMD tile.
+// The scalar and batch paths use the same lanes and summation order.
 #[inline]
 fn cosine(a: &[f64], b: &[f64]) -> f64 {
-    let (x, l) = a.as_chunks::<4>();
-    let (y, r) = b.as_chunks::<4>();
-    let acc = x.iter().zip(y).fold(f64x4::splat(0.), |acc, (u, v)| {
-        f64x4::from_array(*u).mul_add(f64x4::from_array(*v), acc)
+    let (x, l) = a.as_chunks::<2>();
+    let (y, r) = b.as_chunks::<2>();
+    let acc = x.iter().zip(y).fold(f64x2::splat(0.), |acc, (u, v)| {
+        f64x2::from_array(*u).mul_add(f64x2::from_array(*v), acc)
     });
     l.iter()
         .zip(r)
@@ -76,29 +81,27 @@ fn cosine(a: &[f64], b: &[f64]) -> f64 {
 
 #[cfg(feature = "pyo3")]
 #[inline]
-fn tile_dot(docs: &[Vec<f64>; 2], queries: [&Vec<f64>; 4]) -> [[f64; 2]; 4] {
-    let parts = queries.map(|r| r.as_chunks::<4>());
-    let [(left, l), (right, r)] = docs.each_ref().map(|d| d.as_chunks::<4>());
-    let mut x = [f64x4::splat(0.); 4];
-    let mut y = x;
-    for (i, (a, b)) in left.iter().zip(right).enumerate() {
-        let u = f64x4::from_array(*a);
-        let v = f64x4::from_array(*b);
-        for k in 0..4 {
-            let z = f64x4::from_array(parts[k].0[i]);
-            x[k] = u.mul_add(z, x[k]);
-            y[k] = v.mul_add(z, y[k]);
+fn tile_dot(docs: &[Vec<f64>; 4], queries: [&Vec<f64>; 4]) -> [[f64; 4]; 4] {
+    let parts = queries.map(|r| r.as_chunks::<2>());
+    let sources = docs.each_ref().map(|r| r.as_chunks::<2>());
+    let mut dots = [[f64x2::splat(0.); 4]; 4];
+    for i in 0..sources[0].0.len() {
+        let columns = sources.map(|d| f64x2::from_array(d.0[i]));
+        for (row, part) in dots.iter_mut().zip(parts) {
+            let q = f64x2::from_array(part.0[i]);
+            for (sum, column) in row.iter_mut().zip(columns) {
+                *sum = column.mul_add(q, *sum);
+            }
         }
     }
-    std::array::from_fn(|k| {
-        [
-            l.iter()
-                .zip(parts[k].1)
-                .fold(x[k].reduce_add(), |s, (a, b)| s + a * b),
-            r.iter()
-                .zip(parts[k].1)
-                .fold(y[k].reduce_add(), |s, (a, b)| s + a * b),
-        ]
+    std::array::from_fn(|i| {
+        std::array::from_fn(|j| {
+            sources[j]
+                .1
+                .iter()
+                .zip(parts[i].1)
+                .fold(dots[i][j].reduce_add(), |s, (a, b)| s + a * b)
+        })
     })
 }
 
@@ -226,17 +229,16 @@ impl Space {
     pub(crate) fn write_tile(&self, tile: &[Vec<f64>], output: &mut [(f64, f64, usize)]) {
         let mut cosines = [[0.; MAX_DOCS]; 4];
         if let [a, b, c, d] = tile {
-            let (pairs, rest) = self.docs.as_chunks::<2>();
-            for (j, docs) in pairs.iter().enumerate() {
+            let (blocks, rest) = self.docs.as_chunks::<4>();
+            for (j, docs) in blocks.iter().enumerate() {
                 let scores = tile_dot(docs, [a, b, c, d]);
-                for (row, pair) in cosines.iter_mut().zip(scores) {
-                    row[2 * j] = pair[0];
-                    row[2 * j + 1] = pair[1];
+                for (row, s) in cosines.iter_mut().zip(scores) {
+                    row[4 * j..4 * j + 4].copy_from_slice(&s);
                 }
             }
-            if let [doc] = rest {
+            for (offset, doc) in rest.iter().enumerate() {
                 for (row, x) in cosines.iter_mut().zip(tile) {
-                    row[2 * pairs.len()] = cosine(doc, x);
+                    row[4 * blocks.len() + offset] = cosine(doc, x);
                 }
             }
         } else {

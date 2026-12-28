@@ -19,17 +19,25 @@ notes = [
 decision = select_pair("Which state contains the birthplace of Grace Hopper?", notes)
 assert decision.indices == (0, 1)
 question = "Which state contains the birthplace of Grace Hopper?"
+strict = select_pair(question, notes, partial_alpha=0.02)
+assert strict.indices == (0, 1)
+missing = [*notes[1:], "London\nThe capital of England."]
+assert select_pair(question, missing).abstain
+
+# Optional lifecycle check for applications that refetch their results.
 plan = pin_pair(question, notes)
 assert plan.resolve(question, notes[::-1]).indices == (3, 4)
 assert plan.resolve(question, notes[1:]).abstain
 assert select_pair("Which physicist received the Nobel Prize in 1921?", notes).abstain
 ```
 
+`select_pair` scores only the five notes in this call. It uses no stored source fingerprints or previous retrievals. The stricter `partial_alpha=0.02` setting discards more valid pairs. Compare [recall and refusal at each cutoff](../benchmarks/RESULTS.md#one-missing-source) before deployment.
+
 Stop before calling your generator if `decision.abstain` is true. Otherwise `decision.indices` contains two zero-based positions. Verify the resulting claims against those notes. A link between titles can be incidental.
 
 `pin_pair` makes its own selection from the original five notes. Treat the plan as private request state. After refetching or reranking, pass zero to five currently authorized notes to `resolve`. Indices refer to this new list. Reordering is fine. A change to either selected title or body, even whitespace, blocks release. A changed question raises `ValueError`. A rejected plan stays rejected. A plan cannot recover evidence already absent at initial retrieval.
 
-Each of the ten candidate pairs receives a score. Compare the maximum against 1,000 calibration maxima for each scenario, using `p = (1 + count(null >= best)) / 1001`. Reject ties, no content-word overlap, `p_value > alpha` (both sources absent) or `partial_p_value > partial_alpha` (one absent). The defaults `alpha=0.015` and `partial_alpha=0.085` reflect the validation trade-off. Lowering `partial_alpha` makes direct selection stricter and can reduce recall substantially. P-values do not estimate answer correctness. See the [training protocol](../benchmarks/README.md#two-source-text-selector).
+Each of the ten candidate pairs receives a score. Compare the maximum against 1,000 calibration maxima for each scenario, using `p = (1 + count(null >= best)) / 1001`. Reject ties, no content-word overlap, `p_value > alpha` (both sources absent) or `partial_p_value > partial_alpha` (one absent). The defaults `alpha=0.015` and `partial_alpha=0.08` reflect the validation trade-off. Lowering `partial_alpha` makes direct selection stricter and can reduce recall substantially. P-values do not estimate answer correctness. See the [training protocol](../benchmarks/README.md#two-source-text-selector).
 
 ## Reuse a query matrix
 

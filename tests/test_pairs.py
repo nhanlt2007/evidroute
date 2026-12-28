@@ -109,7 +109,7 @@ def test_partial_cutoff_validation(value):
 def test_partial_tail_boundary_and_empty_terms():
     decision = select_pair(QUESTION, NOTES)
     p = decision.partial_p_value
-    assert 0 < p <= 0.085
+    assert 0 < p <= 0.08
     assert select_pair(QUESTION, NOTES, partial_alpha=p) == decision
     assert select_pair(QUESTION, NOTES, partial_alpha=p / 2).abstain
     assert select_pair("?", [f"{i}\n!!!" for i in range(5)]).abstain
@@ -120,8 +120,27 @@ def test_partial_benchmark_totals():
     for row in counts.values():
         total = 2 * row["queries"]
         assert 0 <= row["partial_refusals"] <= total
-        assert row["pinned_hits"] == row["hits"]
-        # Each accepted pair survives once per incorrectly selected title.
-        assert total - row["pinned_refusals"] == 2 * row["opened"] - row["hits"]
+        assert row["partial_refusals"] <= row["strict_refusals"] <= total
+        assert row["strict_hits"] <= row["hits"]
+        assert row["strict_opened"] <= row["opened"]
     assert counts["post_freeze"]["partial_refusals"] > 3542
-    assert counts["fresh"]["pinned_refusals"] / 4000 > 0.98
+
+
+def test_strict_replay_matches_direct_scoring():
+    for q in (QUESTION, "What is Pizza?", "Where is York?", "New York State"):
+        regular = select_pair(q, NOTES)
+        strict = select_pair(q, NOTES, partial_alpha=0.02)
+        assert strict.indices == (regular.indices if regular.partial_p_value <= 0.02 else ())
+
+
+def test_direct_selection_has_no_history_dependency(monkeypatch):
+    def forbidden(*args, **kwargs):
+        raise AssertionError("no prior plan may enter direct selection")
+
+    monkeypatch.setattr(pairs, "pin_pair", forbidden)
+    monkeypatch.setattr(pairs, "_digest", forbidden)
+    missing = [*NOTES[1:], "London\nThe capital of England."]
+    first = select_pair(QUESTION, missing)
+    select_pair(QUESTION, NOTES)
+    assert select_pair(QUESTION, missing) == first
+    assert first.abstain

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.0
+
+- Retrain direct two-source selection with pair comparisons against the other three notes. Change the default partial cutoff from 0.085 to 0.08. Selections and p-values may change.
+- Measure strict and default cutoffs independently, with no prior source plan. Add a title-disjoint evaluation slice.
+- Use four-query by four-source SIMD tiles, reuse per-worker scratch space and validate actual buffer dimensions before copying.
+
 ## 1.2.0
 
 - Train on partial evidence and add a second calibration gate to `select_pair`. Decisions can change for existing callers.

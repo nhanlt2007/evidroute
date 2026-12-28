@@ -33,6 +33,8 @@ The optional web demo pins an [upstream Pillow fix](https://github.com/python-pi
 
 ## Query and evidence lifetimes
 
+Direct pair selection has no retrieval history. A missing source can still lead to an incorrect release. Check claims and permissions independently. The calibrated p-values describe evidence ranking under the sampled distributions. They cannot guarantee refusal on a new corpus.
+
 A prepared query batch owns a normalized copy. Use request or tenant scoped storage and release it when no longer needed. The pair plan compares exact question and note contents using SHA-256. Keep the plan on the trusted server. Digests are neither access credentials nor anonymization. Reauthorize each document before resolution. Use the same immutable note snapshot for resolution and generation. A changed or missing selected source requires abstention or a new retrieval. A wrong initial choice can still pass.
 
 ## Reporting

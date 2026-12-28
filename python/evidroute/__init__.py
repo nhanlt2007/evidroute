@@ -104,6 +104,8 @@ class Evidence:
         k = len(vectors) if rank is None else _uint("rank", rank)
         view = _view(vectors, 2)
         if view is not None:
+            if not 1 <= view.shape[0] <= 128:
+                raise ValueError("expected 1 to 128 passages")
             self._dim = view.shape[1]
             if not 1 <= self._dim <= 8192:
                 raise ValueError("expected 1 to 8192 columns")
@@ -131,6 +133,8 @@ class Evidence:
             raise ValueError("query and evidence must use the same dimension")
         view = _view(vector, 1)
         if view is not None:
+            if view.shape[0] != self._dim:
+                raise ValueError("query and evidence must use the same dimension")
             return Alignment(*self._space.score_buffer(view.tobytes(), view.itemsize))
         return Alignment(*self._space.score(vector))
 

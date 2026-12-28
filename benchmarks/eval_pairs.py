@@ -8,14 +8,25 @@ from pathlib import Path
 
 import numpy as np
 from eval_public import E5, sample
-from evidroute import pin_pair, select_pair
+from evidroute import select_pair
 from train_pairs import VALIDATION_SIZE
+
+STRICT_ALPHA = 0.02
 
 
 def evaluate(rows, indices, tokenizer):
     t = []
     counts = dict(
-        queries=len(indices), refused=0, opened=0, hits=0, cited=0, full_pairs=0, used=0, total=0
+        queries=len(indices),
+        strict_hits=0,
+        strict_opened=0,
+        refused=0,
+        opened=0,
+        hits=0,
+        cited=0,
+        full_pairs=0,
+        used=0,
+        total=0,
     )
     for i in indices:
         q, docs = rows[i]
@@ -38,6 +49,10 @@ def evaluate(rows, indices, tokenizer):
             counts["full_pairs"] += int(selected == {0, 1})
             counts["refused"] += int(not positive and decision.abstain)
             counts["opened"] += int(positive and not decision.abstain)
+            # Tightening only the partial cutoff cannot change the winning pair.
+            if positive and decision.partial_p_value <= STRICT_ALPHA:
+                counts["strict_hits"] += len(selected & {0, 1})
+                counts["strict_opened"] += int(not decision.abstain)
     counts["p50_us"], counts["p99_us"] = [
         round(sorted(t)[math.ceil(len(t) * f) - 1], 3) for f in (0.5, 0.99)
     ]
@@ -47,20 +62,24 @@ def evaluate(rows, indices, tokenizer):
 
 def partial_refusals(rows, indices):
     """Keep exactly one gold title plus four distractors, once per gold title."""
-    refused = pinned = pinned_hits = 0
+    refused = strict = 0
     for i in indices:
         question, docs = rows[i]
-        initial = np.random.default_rng(2027 + i).permutation(5)
-        original = [docs[k] for k in initial]
-        plan = pin_pair(question, original)
-        restored = plan.resolve(question, original)
-        pinned_hits += sum(int(initial[j] < 2) for j in restored.indices)
         for gold in (0, 1):
             ids = np.random.default_rng(2027 + i).permutation([gold, 2, 3, 4, 5])
-            remaining = [docs[k] for k in ids]
-            refused += int(select_pair(question, remaining).abstain)
-            pinned += int(plan.resolve(question, remaining).abstain)
-    return dict(partial_refusals=refused, pinned_refusals=pinned, pinned_hits=pinned_hits)
+            decision = select_pair(question, [docs[k] for k in ids])
+            refused += int(decision.abstain)
+            strict += int(decision.abstain or decision.partial_p_value > STRICT_ALPHA)
+    return dict(partial_refusals=refused, strict_refusals=strict)
+
+
+def remaining(train, extra, used, unseen):
+    """Greedily reserve every remaining disjoint pool, shard 1 before shard 0."""
+    used = set(used)
+    used.update(d.partition("\n")[0] for _, docs in unseen for d in docs)
+    last = sample(extra, None, split="extra", exclude=used)
+    used.update(d.partition("\n")[0] for _, docs in last for d in docs)
+    return last + sample(train, None, split="training", exclude=used)
 
 
 def run(path, train, extra):
@@ -92,6 +111,8 @@ def run(path, train, extra):
         final = range(2000, 4000)
         out["post_freeze"] = evaluate(unseen, final, tok)
         out["fresh"] = evaluate(unseen, range(4000, 6000), tok)
+        final_rows = remaining(train, extra, used, unseen)
+        out["holdout_13"] = evaluate(final_rows, range(len(final_rows)), tok)
     return out
 
 

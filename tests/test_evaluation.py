@@ -77,13 +77,20 @@ def test_partial_probe_retains_one_gold_title_per_trial(runner, monkeypatch):
         return PairDecision((), 1.0)
 
     monkeypatch.setattr(module, "select_pair", decide)
-
-    class Plan:
-        def resolve(self, question, notes):
-            return decide(question, notes)
-
-    monkeypatch.setattr(module, "pin_pair", lambda question, notes: Plan())
     assert module.partial_refusals([("question", list("ABCDEFG"))], [0]) == dict(
-        partial_refusals=2, pinned_refusals=2, pinned_hits=0
+        partial_refusals=2, strict_refusals=2
     )
-    assert seen == [set("ABCDE"), set("ACDEF"), set("ACDEF"), set("BCDEF"), set("BCDEF")]
+    assert seen == [set("ACDEF"), set("BCDEF")]
+
+
+def test_cutoff_sweep_applies_ties_and_strict_targets(runner):
+    from collections import Counter
+
+    from frontier import frontier
+
+    stats = frontier(
+        Counter({0.01: 90, 0.02: 5, 0.03: 2}), Counter({0.01: 1, 0.02: 1, 0.03: 3}), 100
+    )
+    assert stats["hits_above_98_refusal"] == 90
+    assert stats["refusals_above_90_recall"] == 98
+    assert frontier(Counter(), Counter(), 10)["refusals_above_90_recall"] is None

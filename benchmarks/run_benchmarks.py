@@ -154,7 +154,7 @@ def report(rows, speed, device):
             "",
             "## Two-source text selector",
             "",
-            "Separate run from [pairs.json](pairs.json). Five English title/body passages per pool. Validation includes the original and diagnostic subsets and informed the choice of α = 0.015. The independent, post_freeze and fresh groups use separate ranges of a second shard. The partial-evidence cutoff is 0.085. P50 and P99 include parsing and scoring, excluding the first model load.",
+            "Separate run from [pairs.json](pairs.json). Five English title/body passages per pool. Validation includes the original and diagnostic subsets and informed the choice of α = 0.015. The independent, post_freeze and fresh groups use separate ranges of a second shard. The partial-evidence cutoff is 0.08. The 1.3 holdout uses remaining title-disjoint questions. P50 and P99 include parsing and scoring, excluding the first model load.",
             "",
             "| Pool | Refusal | Precision | Recall | Both sources | Context saved | P50 µs | P99 µs |",
             "| :-- | --: | --: | --: | --: | --: | --: | --: |",
@@ -169,21 +169,19 @@ def report(rows, speed, device):
             "",
             "### One missing source",
             "",
-            "Each question runs twice, retaining one labeled title and four distractors. Direct selection sees just that pool. Pinned selection first sees a full retrieval with both titles, chooses a pair without labels and checks whether its exact content survives. It cannot protect against an initially incorrect pair. Recall uses complete pools for both policies.",
+            "Each question runs twice, each time with one gold title and four distractors. Both policies receive only the question and five current notes. Neither uses a prior selection. Recall uses complete pools. Each pair of columns belongs to a single operating point.",
             "",
-            "| Pool | Partial trials | Direct refusal | Pinned refusal | Recall |",
-            "| :-- | --: | --: | --: | --: |",
+            "| Pool | Partial trials | Refusal · 0.08 | Recall · 0.08 | Refusal · 0.02 | Recall · 0.02 |",
+            "| :-- | --: | --: | --: | --: | --: |",
         ]
         for name, r in counts.items():
             total = 2 * r["queries"]
-            if r["hits"] != r["pinned_hits"]:
-                raise ValueError("pin changed complete-pool recall")
             out.append(
-                f"| {name} | {total} | {pct(r['partial_refusals'], total)} | {pct(r['pinned_refusals'], total)} | {pct(r['hits'], total)} |"
+                f"| {name} | {total} | {pct(r['partial_refusals'], total)} | {pct(r['hits'], total)} | {pct(r['strict_refusals'], total)} | {pct(r['strict_hits'], total)} |"
             )
         out += [
             "",
-            "The 1.1 post_freeze slice had 3,542 direct refusals in 4,000 trials (88.55%). The fresh slice reserves the next 2,000 questions for 1.2. Token totals and timings above exclude partial trials and the optional pinning step.",
+            "Token totals and timings exclude partial trials. The strict replay tightens only the partial cutoff and keeps the complete-pool denominator unchanged. The independent, post_freeze and fresh slices appeared in 1.2. See the [sampling protocol](README.md#two-source-text-selector).",
         ]
     else:
         out += [
@@ -215,6 +213,16 @@ def report(rows, speed, device):
         rp, rt = speed[f"rust_{phase}"]
         np50, np99 = speed[f"numpy_{phase}"]
         out.append(f"| {phase} | {rp} / {rt} | {np50} / {np99} | {np50 / rp:.2f}× |")
+    out += [
+        "",
+        "Additional prepared baselines use the same pre-normalized queries and reconstruct the projection directly.",
+        "",
+        "| Prepared implementation | P50 µs | P99 µs | P50 / Rust |",
+        "| :-- | --: | --: | --: |",
+    ]
+    for key in ("numpy_loop_prepared", "numpy_batch_prepared", "numpy_prepared", "rust_prepared"):
+        p, t = speed[key]
+        out.append(f"| {key} | {p} | {t} | {p / speed['rust_prepared'][0]:.2f}× |")
     return "\n".join(out) + "\n"
 
 

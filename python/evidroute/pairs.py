@@ -170,6 +170,151 @@ def features(question, docs):
         result.append(row)
     for row, links in zip(result, _links(question, docs), strict=True):
         row.extend(links)
+    for row, contrast in zip(result, _contrast(question, docs), strict=True):
+        row.extend(contrast)
+    return result
+
+
+def _prefixes(s):
+    return [k[:5] for k in words(s) if k not in STOP and len(k) > 1]
+
+
+def _contrast(question, docs):
+    """Compare lead and body coverage against the three alternative documents."""
+    tokens = _prefixes(question)
+    query = set(tokens)
+    upper = {w[:5].lower() for w in re.findall(r"\b[A-Z0-9]\w+", question)} & query
+    plain = query - upper
+
+    def parse(doc):
+        title, body = doc.split("\n", 1)
+        head = set(_prefixes(title.split(" (", 1)[0]))
+        lead, *rest = re.split(r"[.?!]\s+", body, maxsplit=1)
+        lead = set(_prefixes(lead))
+        tail = set(_prefixes(rest[0])) if rest else set()
+        counts = Counter(_prefixes(body))
+        terms = set(counts)
+        nums = {word for word in terms if word.isdecimal()}
+        entity = {w[:5].lower() for w in re.findall(r"\b[A-Z0-9]\w+", body)} & terms
+        return head, terms, lead, tail, counts, entity, nums
+
+    notes = [parse(d) for d in docs]
+
+    def stats(i, j):
+        title, body, lead, tail, counts, entities, numbers = notes[i]
+        peer_title, peer_body, peer_lead, peer_tail, _, peer_entities, peer_numbers = notes[j]
+        novel = (body - peer_body) & query
+        return [
+            len(query & body),
+            len(query & lead),
+            len(query & tail),
+            len(query & tail - lead),
+            len(query & tail - lead - peer_body),
+            len(tail & peer_title - lead),
+            len(tail & peer_title - lead - query),
+            len(lead & peer_title),
+            len(tail & query - peer_body),
+            len(tail & entities - query),
+            len(query & numbers),
+            len(numbers - peer_numbers - query),
+            len(numbers - lead),
+            len(numbers - tail),
+            len((peer_entities & entities) - query),
+            len(entities & peer_title),
+            len((title - peer_title) & peer_body),
+            len((title & peer_body) - query),
+            len(title - peer_body - query),
+            len(title & query - peer_body),
+            len(title & query - peer_title - peer_body),
+            len(lead & novel),
+            len(upper & novel),
+            len(novel - plain - title),
+            len(novel - title),
+            len(plain & novel),
+            len((plain & novel) - lead),
+            len(lead & body & query - title),
+            len(title & peer_lead),
+            len(title & peer_tail),
+            len(lead & peer_lead),
+            len(tail & peer_lead - query),
+            len(body & peer_body - query),
+            len(body & upper),
+            len(lead & upper),
+            len(tail & upper - lead),
+            len(tail & plain - lead),
+            sum(counts[w] for w in query),
+            sum(counts[w] for w in novel),
+            sum(counts[w] for w in peer_title),
+            sum(counts[w] for w in title),
+            len(body),
+            len(numbers),
+            len(lead),
+            len(tail),
+        ]
+
+    def solo(note):
+        title, terms, lead, tail, counts, entities, numbers = note
+        return [
+            len(terms & query),
+            len(upper & terms),
+            len(terms & plain),
+            len(query & lead),
+            len(query & tail - lead),
+            len(title & query),
+            len(title - query),
+            len(upper & title),
+            len(query & entities),
+            len(terms),
+            len(query & terms) / (len(terms) + 1) ** 0.5,
+            sum(counts[w] for w in query) / (sum(counts.values()) + 1) ** 0.5,
+        ]
+
+    single = [solo(note) for note in notes]
+    result = []
+    for i, j in itertools.combinations(range(5), 2):
+        title, body, lead, tail, _, entities, numbers = notes[i]
+        peer_title, peer_body, peer_lead, peer_tail, _, peer_entities, peer_numbers = notes[j]
+        others = [k for k in range(5) if k not in (i, j)]
+        rest = set().union(*(notes[k][1] for k in others))
+        union = body | peer_body
+        row = [
+            len(upper - union),
+            len(plain - union),
+            len(query - union),
+            len(query & union - rest),
+            len(query & rest - union),
+            len(upper & rest - union),
+            len(query - rest),
+            len(query & (lead | peer_lead)),
+            len(query - (tail | peer_tail)),
+            len(query - (entities | peer_entities)),
+            len(query - (title | peer_title)),
+            len((body & peer_body) - rest),
+            len((entities & peer_entities) - rest),
+            len((entities & peer_entities) - query - rest),
+            len(((title & peer_body) | (peer_title & body)) - rest),
+            len((numbers & peer_numbers) - query),
+            len(numbers | peer_numbers),
+            len((entities & peer_entities) - query - title - peer_title),
+            len((body & peer_body) - rest - query),
+            len((body & peer_body) - query - title - peer_title),
+            len((body & peer_body) & plain),
+        ]
+        for u, v in zip(stats(i, j), stats(j, i), strict=True):
+            row.extend((min(u, v), max(u, v)))
+        # Contrast the weaker and stronger document with the competing pool.
+        for col in zip(single[i], single[j], *(single[k] for k in others), strict=True):
+            u, v, *alternatives = col
+            row.extend(
+                (
+                    min(u, v) - max(alternatives),
+                    max(u, v) - max(alternatives),
+                    min(alternatives),
+                    max(alternatives),
+                    u + v - math.fsum(alternatives) * 2 / 3,
+                )
+            )
+        result.append(row)
     return result
 
 
@@ -326,7 +471,7 @@ def _predict(model, row):
 
 
 def select_pair(
-    question: str, candidates: list[str], *, alpha: float = 0.015, partial_alpha: float = 0.085
+    question: str, candidates: list[str], *, alpha: float = 0.015, partial_alpha: float = 0.08
 ) -> PairDecision:
     """Choose two of five distinct authorized English notes, each 'title\\nbody'.
 
@@ -405,7 +550,7 @@ class PairPlan:
 
 
 def pin_pair(
-    question: str, candidates: list[str], *, alpha: float = 0.015, partial_alpha: float = 0.085
+    question: str, candidates: list[str], *, alpha: float = 0.015, partial_alpha: float = 0.08
 ) -> PairPlan:
     """Pin a choice before reranking or refetching. Never substitute another document."""
     notes = _snapshot(candidates)

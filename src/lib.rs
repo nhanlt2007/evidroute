@@ -135,17 +135,42 @@ mod bindings {
                 data.par_chunks(stride * 4)
                     .zip(out.par_chunks_mut(4))
                     .with_min_len(4)
-                    .try_for_each(|(block, output)| -> PyResult<()> {
-                        let rows = block
-                            .chunks_exact(stride)
-                            .map(|b| {
-                                geometry::unit(decode(b, width)?, self.0.dimension())
-                                    .map_err(PyValueError::new_err)
+                    .try_for_each_init(
+                        || {
+                            std::array::from_fn::<_, 4, _>(|_| {
+                                Vec::with_capacity(self.0.dimension())
                             })
-                            .collect::<PyResult<Vec<_>>>()?;
-                        self.0.write_tile(&rows, output);
-                        Ok(())
-                    })?;
+                        },
+                        |scratch, (block, output)| -> PyResult<()> {
+                            let rows = &mut scratch[..output.len()];
+                            for (row, bytes) in rows.iter_mut().zip(block.chunks_exact(stride)) {
+                                row.clear();
+                                if width == 8 {
+                                    row.extend(
+                                        bytes
+                                            .as_chunks::<8>()
+                                            .0
+                                            .iter()
+                                            .copied()
+                                            .map(f64::from_ne_bytes),
+                                    );
+                                } else {
+                                    row.extend(
+                                        bytes
+                                            .as_chunks::<4>()
+                                            .0
+                                            .iter()
+                                            .copied()
+                                            .map(|x| f64::from(f32::from_ne_bytes(x))),
+                                    );
+                                }
+                                geometry::normalize(row, self.0.dimension())
+                                    .map_err(PyValueError::new_err)?;
+                            }
+                            self.0.write_tile(rows, output);
+                            Ok(())
+                        },
+                    )?;
                 Ok(out)
             })
         }

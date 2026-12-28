@@ -55,6 +55,8 @@ def sample(path, count=CAL + TEST, *, split="validation", exclude=()):
         rows.append((r["question"], docs))
         if len(rows) == count:
             return rows
+    if count is None:
+        return rows
     raise ValueError("too few disjoint cases")
 
 

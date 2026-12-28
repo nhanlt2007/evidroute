@@ -13,33 +13,34 @@
 
 ## The problem vs. EvidRoute
 
-A retriever picks two articles. Before generation, one gets edited, removed or replaced. **Should the agent silently cite a different document?**
+A two-hop question needs two sources. Your retriever found one strong match and four plausible distractions. **Should the agent answer?**
 
-EvidRoute 1.2 adds [`pin_pair`](docs/api.md#select-two-sources). It binds the question to the content of both selected notes. At generation time, check the pair against the current authorized results. If either note has changed or disappeared, the plan returns no citations.
+[`select_pair`](docs/api.md#select-two-sources) compares all ten pairs of English notes, checks how much each contributes and returns two indices or an empty selection. It needs only the question and the five current notes. It stores no retrieval history.
 
 ### What happens when one source goes missing?
 
-| HotpotQA · 2,000 questions per group | Direct refusal | Pinned refusal | Recall with both present |
-| :-- | --: | --: | --: |
-| 1.1 evaluation slice, previous model | 88.55% | — | 92.98% |
-| Same questions, 1.2 | 91.15% | 99.20% | 92.05% |
-| Fresh questions, 1.2 | **91.52%** | **98.95%** | **91.25%** |
+We removed each supporting title in turn on **1,067 new HotpotQA questions**. We measured citation recall separately with both titles present, counting every refusal as a miss.
 
-The direct selector sees only the five current notes. Pinning requires an earlier retrieval containing both sources. On the fresh set, 42 of 4,000 partial pools still passed because the original selection could be wrong. Refusal with **both** sources absent was 99.05% for direct selection. [Protocol and counts](benchmarks/RESULTS.md#one-missing-source)
+| EvidRoute 1.3 · cutoff | Refused with one missing | Recall with both present |
+| :-- | --: | --: |
+| Default · `0.08` | 1,992/2,134 · **93.35%** | 1,958/2,134 · **91.75%** |
+| Strict · `0.02` | 2,108/2,134 · **98.78%** | 1,501/2,134 · **70.34%** |
+
+The default refused 1,060/1,067 cases with **both** sources absent. It saved 84.64% of passage tokens across complete and fully unsupported pools. On the previous 2,000-question `fresh` slice, direct refusal rose from 91.52% to 92.88% and recall fell from 91.25% to 90.92%. [All seven slices](benchmarks/RESULTS.md#one-missing-source) · [Threshold sweep](benchmarks/README.md#two-source-text-selector)
 
 ### Same 120 development questions, different policies
 
 | Policy | Refused without sources | Released with sources | Citation precision | Citation recall | Median |
 | :-- | --: | --: | --: | --: | --: |
-| RAG · all five | 0/120 | 120/120 | 20.00% | 100.00% | 4.29 µs |
-| BGE · top two | 0/120 | 120/120 | 44.38% | 88.75% | 158.39 ms |
-| BGE + null calibration | 113/120 | 82/120 | 83.15% | 61.67% | 158.42 ms |
-| EvidRoute · geometry | 118/120 | 21/120 | 76.09% | 14.58% | 34.25 µs |
-| **EvidRoute · text pairs** | **119/120** | **113/120** | **97.37%** | **92.50%** | **1.92 ms** |
+| RAG · all five | 0/120 | 120/120 | 20.00% | 100.00% | 5.083 µs |
+| BGE · top two | 0/120 | 120/120 | 44.38% | 88.75% | 143.50 ms |
+| BGE + null calibration | 113/120 | 82/120 | 83.15% | 61.67% | 143.53 ms |
+| EvidRoute · geometry | 118/120 | 21/120 | 76.09% | 14.58% | 46.917 µs |
+| **EvidRoute · text pairs** | **119/120** | **111/120** | **97.32%** | **90.83%** | **2.81 ms** |
 
-These are title-selection metrics. The 120 questions helped tune the text policy. Recall was 90.69% over 5,357 validation questions and 89.25% on the 400-question diagnostic slice. Embedding methods use cached E5 vectors. BGE includes inference. The direct text policy processes full English passages, scores ten pairs and checks two calibration distributions. Verify answer correctness separately.
+These are title-selection metrics. The 120 questions helped tune the text policy. Recall was 90.69% over 5,357 validation questions and 89.75% on the 400-question diagnostic slice. Embedding methods use cached E5 vectors. BGE includes inference. The text policy processes full English passages. Verify answer correctness separately.
 
-**Batch geometry on macOS arm64.** [1,024 queries against 32 cached vectors](benchmarks/RESULTS.md#batch-scoring) took 731 µs in Rust, 3,931.81 µs in direct vectorized NumPy and 512.65 µs in optimized NumPy QR. Rust achieved **5.38×** over the direct baseline. For a reused query matrix, [`prepare_queries`](docs/api.md#reuse-a-query-matrix) reduced scoring to 270.48 µs vs 297.94 µs for prepared NumPy QR. The one-time Rust preparation cost was 943.44 µs.
+**Batch geometry on macOS arm64.** [1,024 queries against 32 cached vectors](benchmarks/RESULTS.md#batch-scoring) took 677.313 µs in Rust, 2,965.562 µs in direct vectorized NumPy and 487.187 µs in optimized NumPy QR. Rust achieved **4.38×** over the direct baseline with eight Rayon threads and single-thread BLAS settings. For a reused query matrix, [`prepare_queries`](docs/api.md#reuse-a-query-matrix) reduced Rust scoring to 236.480 µs vs 278.542 µs for prepared NumPy QR. One-time preparation took 830.354 µs in Rust and 676.895 µs in NumPy.
 
 For a simpler task, skip the judge entirely. In a [paired exact-quote test](benchmarks/judge.json), local Qwen3.5-9B over HTTP and in-process Python equality each got **48/48** correct. Median latency was **119.59 ms** and **0.46 µs** respectively. Both had zero external API charges. Local compute still costs money.
 

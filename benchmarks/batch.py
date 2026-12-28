@@ -31,8 +31,8 @@ def batch():
     docs = rows / np.linalg.norm(rows, axis=1, keepdims=True)
     basis = np.linalg.qr(docs.T, mode="reduced")[0]
 
-    def vectorized():
-        x = queries / np.linalg.norm(queries, axis=1, keepdims=True)
+    def vectorized(pre_normalized=False):
+        x = unit if pre_normalized else queries / np.linalg.norm(queries, axis=1, keepdims=True)
         residual = np.linalg.norm(x - (x @ basis) @ basis.T, axis=1)
         cos = x @ docs.T
         best = cos.argmax(axis=1)
@@ -70,10 +70,10 @@ def batch():
             )
         )
 
-    def scalar():
+    def scalar(pre_normalized=False):
         out = []
-        for row in queries:
-            x = row / np.linalg.norm(row)
+        for row in unit if pre_normalized else queries:
+            x = row if pre_normalized else row / np.linalg.norm(row)
             cos = docs @ x
             k = int(cos.argmax())
             out.append((float(np.linalg.norm(x - basis @ (basis.T @ x))), float(cos[k]), k))
@@ -85,7 +85,15 @@ def batch():
     def cached():
         return space.score_batch(prepared)
 
-    for ref in (scalar(), vectorized(), numpy_qr(), numpy_qr(True), cached()):
+    for ref in (
+        scalar(),
+        vectorized(),
+        numpy_qr(),
+        numpy_qr(True),
+        scalar(True),
+        vectorized(True),
+        cached(),
+    ):
         np.testing.assert_allclose(rust(), ref, rtol=0, atol=1e-10)
     return dict(
         rayon_threads=os.getenv("RAYON_NUM_THREADS", "auto"),
@@ -96,6 +104,8 @@ def batch():
         rust_prepare=measure(lambda: prepare_queries(queries)),
         numpy_prepare=measure(normalize),
         rust_prepared=measure(cached),
+        numpy_loop_prepared=measure(lambda: scalar(True)),
+        numpy_batch_prepared=measure(lambda: vectorized(True)),
         numpy_prepared=measure(lambda: numpy_qr(True)),
     )
 
