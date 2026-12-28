@@ -255,6 +255,10 @@ impl Space {
     #[cfg(feature = "pyo3")]
     pub(crate) fn prepared(&self, rows: &[Vec<f64>]) -> Vec<(f64, f64, usize)> {
         let mut out = vec![(0., 0., 0); rows.len()];
+        if rows.len() <= 4 {
+            self.write_tile(rows, &mut out);
+            return out;
+        }
         rows.par_chunks(4)
             .zip(out.par_chunks_mut(4))
             .with_min_len(4)
@@ -279,9 +283,17 @@ impl Space {
                 (columns, table.as_slice())
             });
         let mut out = vec![0u8; rows.len() * 24];
+        // No parallel work to schedule for a single dense tile.
+        if sparse.is_none() && rows.len() <= 4 {
+            let mut scores = [(0., 0., 0); 4];
+            self.write_tile(rows, &mut scores[..rows.len()]);
+            Self::store_tile(&mut out, scores);
+            return out;
+        }
+
         rows.par_chunks(4)
             .zip(out.par_chunks_mut(4 * 24))
-            .with_min_len(if sparse.is_some() { 4 } else { 8 })
+            .with_min_len(if sparse.is_some() { 4 } else { 12 })
             .enumerate()
             .for_each(|(id, (tile, dest))| {
                 let mut scores = [(0., 0., 0); 4];
@@ -294,15 +306,20 @@ impl Space {
                 } else {
                     self.write_tile(tile, &mut scores[..tile.len()]);
                 }
-                for (row, (residual, cosine, index)) in
-                    dest.as_chunks_mut::<24>().0.iter_mut().zip(scores)
-                {
-                    row[..8].copy_from_slice(&residual.to_ne_bytes());
-                    row[8..16].copy_from_slice(&cosine.to_ne_bytes());
-                    row[16..].copy_from_slice(&(index as f64).to_ne_bytes());
-                }
+                Self::store_tile(dest, scores);
             });
         out
+    }
+
+    #[cfg(feature = "pyo3")]
+    #[inline]
+    fn store_tile(dest: &mut [u8], scores: [(f64, f64, usize); 4]) {
+        for (row, (residual, cosine, index)) in dest.as_chunks_mut::<24>().0.iter_mut().zip(scores)
+        {
+            row[..8].copy_from_slice(&residual.to_ne_bytes());
+            row[8..16].copy_from_slice(&cosine.to_ne_bytes());
+            row[16..].copy_from_slice(&(index as f64).to_ne_bytes());
+        }
     }
 
     #[cfg(feature = "pyo3")]
@@ -372,25 +389,38 @@ impl Space {
     #[cfg(feature = "pyo3")]
     #[inline]
     pub(crate) fn write_tile(&self, tile: &[Vec<f64>], output: &mut [(f64, f64, usize)]) {
-        let mut cosines = [[0.; MAX_DOCS]; 4];
+        if let ([a, b, c, d], Ok(docs)) = (tile, <&[Vec<f64>; 5]>::try_from(self.docs.as_slice())) {
+            // The common five-source path never needs the 128-column scratch tile.
+            let cos = tile_dot(docs, [a, b, c, d]);
+            for ((x, row), dest) in tile.iter().zip(&cos).zip(output) {
+                let s = self.finish(x, row);
+                *dest = (s.residual, s.cosine, s.nearest);
+            }
+            return;
+        }
+        // Bound the active scratch area for medium-sized retrieval pools.
+        if self.docs.len() <= 32 {
+            self.write_block::<32>(tile, output)
+        } else {
+            self.write_block::<MAX_DOCS>(tile, output)
+        }
+    }
+
+    #[cfg(feature = "pyo3")]
+    #[inline]
+    fn write_block<const N: usize>(&self, tile: &[Vec<f64>], output: &mut [(f64, f64, usize)]) {
+        let mut cosines = [[0.; N]; 4];
         if let [a, b, c, d] = tile {
-            // Score the common five-note retrieval pool without a scalar fifth column.
-            if let Ok(docs) = <&[Vec<f64>; 5]>::try_from(self.docs.as_slice()) {
-                for (row, scores) in cosines.iter_mut().zip(tile_dot(docs, [a, b, c, d])) {
-                    row[..5].copy_from_slice(&scores);
+            let (blocks, rest) = self.docs.as_chunks::<4>();
+            for (j, docs) in blocks.iter().enumerate() {
+                let scores = tile_dot(docs, [a, b, c, d]);
+                for (row, s) in cosines.iter_mut().zip(scores) {
+                    row[4 * j..4 * j + 4].copy_from_slice(&s);
                 }
-            } else {
-                let (blocks, rest) = self.docs.as_chunks::<4>();
-                for (j, docs) in blocks.iter().enumerate() {
-                    let scores = tile_dot(docs, [a, b, c, d]);
-                    for (row, s) in cosines.iter_mut().zip(scores) {
-                        row[4 * j..4 * j + 4].copy_from_slice(&s);
-                    }
-                }
-                for (offset, doc) in rest.iter().enumerate() {
-                    for (row, x) in cosines.iter_mut().zip(tile) {
-                        row[4 * blocks.len() + offset] = cosine(doc, x);
-                    }
+            }
+            for (offset, doc) in rest.iter().enumerate() {
+                for (row, x) in cosines.iter_mut().zip(tile) {
+                    row[4 * blocks.len() + offset] = cosine(doc, x);
                 }
             }
         } else {
@@ -400,14 +430,14 @@ impl Space {
                 }
             }
         }
-        for ((x, c), dest) in tile.iter().zip(&mut cosines).zip(output) {
+        for ((x, c), dest) in tile.iter().zip(&cosines).zip(output) {
             let s = self.finish(x, c);
             *dest = (s.residual, s.cosine, s.nearest);
         }
     }
 
     #[inline]
-    fn finish(&self, x: &[f64], cosines: &[f64; MAX_DOCS]) -> Score {
+    fn finish(&self, x: &[f64], cosines: &[f64]) -> Score {
         let (mut cosine, mut nearest) = (f64::NEG_INFINITY, 0);
         for (i, &c) in cosines[..self.docs.len()].iter().enumerate() {
             if c > cosine {
@@ -418,6 +448,11 @@ impl Space {
         // Pythagoras avoids a second matrix pass. Near the span, subtract
         // directly because 1 - ||U^T x||² suffers catastrophic cancellation.
         let energy: f64 = match &self.inverse_columns {
+            Some(cols) if cols.len() == 5 => {
+                // Constant bounds remove the general triangular reduction loop.
+                let term = |i: usize| dot(&cols[i], &cosines[..=i]).powi(2);
+                term(0) + term(1) + term(2) + term(3) + term(4)
+            }
             Some(cols) => cols
                 .iter()
                 .map(|col| dot(col, &cosines[..col.len()]).powi(2))

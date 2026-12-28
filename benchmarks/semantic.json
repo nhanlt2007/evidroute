@@ -2,67 +2,67 @@
   "device": "mps",
   "validation": {
     "denominator": 10714,
-    "hits_above_98_refusal": 8786,
-    "refusals_above_90_recall": 10239,
+    "hits_above_98_refusal": 8793,
+    "refusals_above_90_recall": 10270,
     "default": {
-      "cutoff": 0.0,
-      "refusal": 10202,
-      "recall": 9713,
-      "both_missing": 5336,
+      "cutoff": 0.35,
+      "refusal": 10256,
+      "recall": 9690,
+      "both_missing": 5346,
       "refusal_ci95": [
-        94.8,
-        95.62
+        95.33,
+        96.11
       ],
       "recall_ci95": [
-        89.87,
-        91.41
+        89.67,
+        91.21
       ]
     },
     "strict": {
-      "cutoff": 2.05,
-      "refusal": 10534,
-      "recall": 8551,
+      "cutoff": 2.5,
+      "refusal": 10538,
+      "recall": 8609,
       "both_missing": 5353,
       "refusal_ci95": [
-        98.07,
-        98.56
+        98.11,
+        98.6
       ],
       "recall_ci95": [
-        78.76,
-        80.86
+        79.32,
+        81.41
       ]
     }
   },
   "pooled": {
     "denominator": 14134,
-    "hits_above_98_refusal": 11725,
-    "refusals_above_90_recall": 13619,
+    "hits_above_98_refusal": 11682,
+    "refusals_above_90_recall": 13616,
     "default": {
-      "cutoff": 0.0,
-      "refusal": 13454,
-      "recall": 13012,
-      "both_missing": 7044,
+      "cutoff": 0.35,
+      "refusal": 13503,
+      "recall": 12981,
+      "both_missing": 7048,
       "refusal_ci95": [
-        94.83,
-        95.54
+        95.18,
+        95.88
       ],
       "recall_ci95": [
-        91.42,
-        92.68
+        91.2,
+        92.47
       ]
     },
     "strict": {
-      "cutoff": 2.05,
-      "refusal": 13881,
-      "recall": 11540,
-      "both_missing": 7065,
+      "cutoff": 2.5,
+      "refusal": 13876,
+      "recall": 11510,
+      "both_missing": 7062,
       "refusal_ci95": [
-        97.99,
-        98.43
+        97.95,
+        98.4
       ],
       "recall_ci95": [
-        80.75,
-        82.55
+        80.52,
+        82.33
       ]
     }
   }

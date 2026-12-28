@@ -33,8 +33,41 @@ def examples(rows, offset, tokenizer, hard=False):
         for a, b in [(0, 1), (gold, neg)]:
             if docs[b] < docs[a]:
                 a, b = b, a
-            pairs.append(_pack(t[0], t[1 + a], t[1 + b]))
+            pairs.append(_pack(t[0], t[1 + a], t[1 + b], length=160, question_limit=36))
     return np.array(pairs, dtype=np.int32)
+
+
+def contrast_example(question, docs, tokenizer):
+    """Keep the most plausible single-support pair across both missing-source trials."""
+    model = _model()
+
+    def best(gold):
+        pool = [docs[gold], *docs[2:6]]
+        scores = [_predict(model, row) for row in features(question, pool)[:4]]
+        index = int(np.argmax(scores))
+        return scores[index], gold, index + 2
+
+    score, gold, wrong = max(best(0), best(1))
+    if score < -6:
+        return None
+    q, *tokens = _tokens(tokenizer, question, docs)
+
+    def pack(indices):
+        a, b = sorted(indices, key=docs.__getitem__)
+        return _pack(q, tokens[a], tokens[b])
+
+    return pack((0, 1)), pack((gold, wrong))
+
+
+def contrast_examples(rows, tokenizer):
+    pairs = []
+    for question, docs in rows:
+        pair = contrast_example(question, docs, tokenizer)
+        if pair is not None:
+            pairs.extend(pair)
+    if len(pairs) != 76514:
+        raise ValueError("unexpected contrastive training split")
+    return np.asarray(pairs, dtype=np.int32)
 
 
 class Adapt(nn.Module):
@@ -72,7 +105,7 @@ def build(base):
     return m
 
 
-def fit(base, rows, tokenizer, previous=None):
+def fit(base, rows, tokenizer, previous=None, *, contrast=False):
     torch.manual_seed(42)
     torch.set_num_threads(4)
     m = build(base).to("mps").train()
@@ -88,8 +121,12 @@ def fit(base, rows, tokenizer, previous=None):
     hard = previous is not None
     chunk = len(rows) if hard else 4096
     for k in range(0, len(rows), chunk):
-        data = examples(rows[k : k + chunk], k, tokenizer, hard)
-        if hard and len(data) != 27010:
+        data = (
+            contrast_examples(rows, tokenizer)
+            if contrast
+            else examples(rows[k : k + chunk], k, tokenizer, hard)
+        )
+        if hard and not contrast and len(data) != 27010:
             raise ValueError("unexpected hard-negative count")
         ids = rng.permutation(len(data) // 2)
         for j in range(0, len(ids), 48):
@@ -103,12 +140,17 @@ def fit(base, rows, tokenizer, previous=None):
                 optim.param_groups[0]["lr"] = (
                     0.0002 * min(1, (step + 1) / 20) * max(0.1, 1 - step / (len(data) / 96))
                 )
+            if contrast:
+                optim.param_groups[0]["lr"] = (
+                    0.00023 * min(1, (step + 1) / 40) * max(0.08, 1 - step / (len(data) / 96))
+                )
             with torch.autocast("mps", dtype=torch.float16):
                 logits = _forward(m, x)
                 y = logits.view(-1, 2)
-                loss = (
-                    nn.functional.softplus(-y[:, 0]) + nn.functional.softplus(y[:, 1])
-                ).mean() / 2
+                loss = nn.functional.softplus(-y[:, 0]) + nn.functional.softplus(y[:, 1])
+                if contrast:
+                    loss = loss + nn.functional.softplus(1 + y[:, 1] - y[:, 0])
+                loss = loss.mean() / 2
             loss.backward()
             torch.nn.utils.clip_grad_norm_(list(ps.values()), 1.0)
             optim.step()
@@ -132,5 +174,6 @@ if __name__ == "__main__":
     rows = base[1000:] + extended
 
     initial = fit(args.base, rows, tokenizer)
-    final = fit(args.base, rows, tokenizer, initial)
+    reverse = fit(args.base, rows, tokenizer, initial)
+    final = fit(args.base, rows, tokenizer, reverse, contrast=True)
     save_file(final, str(args.output))

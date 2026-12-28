@@ -347,3 +347,20 @@ def test_sparse_truncated_and_mixed_density_fallbacks():
                 rows[-1] = docs[0]
             q = prepare_queries(rows)
             np.testing.assert_array_equal(space.score_matrix(q), space.score_batch(q))
+
+
+@pytest.mark.parametrize("n", [1, 4, 5, 6, 31, 32, 33, 64, 127, 128])
+@pytest.mark.parametrize("count", [1, 4, 7, 36])
+def test_dense_tile_boundaries(n, count):
+    from evidroute import prepare_queries
+
+    rng = np.random.default_rng(77 + n)
+    docs = rng.standard_normal((n, 513))
+    queries = rng.standard_normal((count, 513))
+    queries[-1] = docs[0]
+    space = Evidence(docs)
+    prepared = prepare_queries(queries)
+    scalar = [(r.residual, r.cosine, r.nearest) for r in map(space.score, queries)]
+    np.testing.assert_array_equal(space.score_batch(prepared), scalar)
+    np.testing.assert_array_equal(space.score_matrix(prepared), scalar)
+    assert scalar[-1][0] < 1e-10

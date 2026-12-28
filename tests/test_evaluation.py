@@ -176,3 +176,26 @@ def test_pooled_replay_matches_direct_counts_and_excludes_validation(runner):
     ):
         assert sweep[key]["refusal"]["count"] == sum(r[refusal] for r in parts)
         assert sweep[key]["recall"]["count"] == sum(r[hits] for r in parts)
+
+
+def test_dense_speedups_use_paired_qr_medians(monkeypatch):
+    import json
+
+    root = Path(__file__).parents[1] / "benchmarks"
+    monkeypatch.syspath_prepend(str(root))
+    from dense import summarize
+
+    synthetic = [
+        {"rust": [1, 100], "qr": [20, 100]},
+        {"rust": [10, 100], "qr": [20, 100]},
+        {"rust": [100, 100], "qr": [3000, 3000]},
+    ]
+    assert summarize({"sample": synthetic})["summary"]["sample"] == {
+        "median_speedup": 20,
+        "range": [2, 30],
+        "rounds_at_least_20x": 2,
+    }
+    result = json.loads((root / "dense_repeats.json").read_text())
+    assert set(result["rounds"]) == {"5x4", "5x1024", "32x4", "32x1024"}
+    assert all(len(rows) == 9 for rows in result["rounds"].values())
+    assert summarize(result["rounds"]) == result

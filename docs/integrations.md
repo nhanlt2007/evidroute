@@ -39,4 +39,4 @@ The optional web stack builds a [pinned Pillow security fix](../SECURITY.md#opti
 
 Try “Day ticket price?” and “Student discount on monthly pass?”. The fixed word vectors make the decision inspectable. This fixture has no LLM and no financial or travel data feed.
 
-For a [Gradio Space](https://huggingface.co/docs/hub/spaces-sdks-gradio), extract the Linux CI artifact named `transit-desk`, then unpack `evidroute-space.zip` into a new Space repository. It includes the Linux wheel, text-only app, SDK metadata and local dependency entry. To build that ZIP on Linux x86_64, use `python examples/space.py target/wheels/evidroute-1.6.0-*.whl evidroute-space.zip`. Private prompts must stay out of public demos.
+For a [Gradio Space](https://huggingface.co/docs/hub/spaces-sdks-gradio), extract the Linux CI artifact named `transit-desk`, then unpack `evidroute-space.zip` into a new Space repository. It includes the Linux wheel, text-only app, SDK metadata and local dependency entry. To build that ZIP on Linux x86_64, use `python examples/space.py target/wheels/evidroute-1.7.0-*.whl evidroute-space.zip`. Private prompts must stay out of public demos.

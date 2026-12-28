@@ -8,10 +8,10 @@ from batch import measure
 from evidroute import Evidence, prepare_queries
 
 
-def compare(n):
+def compare(n, count=1024):
     rng = np.random.default_rng(123)
     rows = rng.normal(size=(n, 768))
-    raw = rng.normal(size=(1024, 768))
+    raw = rng.normal(size=(count, 768))
     docs = rows / np.linalg.norm(rows, axis=1, keepdims=True)
     basis, r = np.linalg.qr(docs.T, mode="reduced")
     inverse = np.linalg.inv(r)

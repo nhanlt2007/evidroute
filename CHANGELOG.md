@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.7.0
+
+- Train the optional English pair verifier on matched complete and incomplete evidence with both missing-source directions. Increase its input budget from 160 to 256 tokens. Update the adapter and recheck thresholds on your own data.
+- Reduce temporary storage for dense evidence pools and bypass parallel dispatch on single tiles. Keep the same float64 outputs.
+- Measure synchronous text latency separately from dense matrix scoring. Publish six dense batch sizes and regression tests for scratch-buffer boundaries.
+
 ## 1.6.0
 
 - Add the opt-in local `SemanticSelector` and a trained rank-12 adapter. The existing tree selector remains dependency-free. The new policy returns a margin and original note indices.

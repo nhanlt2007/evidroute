@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "evidroute"
-version = "1.6.0"
+version = "1.7.0"
 requires-python = ">=3.10"
 description = "Local conformal abstention, evidence scoring and budgeted routing for AI agents"
 keywords = ["rag", "retrieval", "conformal", "agents", "rust"]

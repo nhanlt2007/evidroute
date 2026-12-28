@@ -15,7 +15,7 @@ BASE = {
     "model.safetensors": "821d1aa69520101d6e0737f78a042ae25b19e5cb9160701909d10434f4aeb0ae",
     "tokenizer.json": _VOCAB_SHA256,
 }
-ADAPTER = "3fdf5c1a32c54fa2176cd3a845b9a59be40f313f5fcaa3e7872bbcda8cc99f69"
+ADAPTER = "fcb928c5502fe495ecda17f421120df4c706ab782c9d39b024b40e538befe794"
 PAIRS = tuple(itertools.combinations(range(5), 2))
 
 
@@ -55,11 +55,11 @@ def _load(base, adapter, device):
     return model.requires_grad_(False).eval().to(device), tokenizer
 
 
-def _pack(q, left, right):
-    q = q[:36]
-    n = (156 - len(q)) // 2
+def _pack(q, left, right, *, length=256, question_limit=48):
+    q = q[:question_limit]
+    n = (length - 4 - len(q)) // 2
     ids = [101, *q, 102, *left[:n], 102, *right[:n], 102]
-    return ids + [0] * (160 - len(ids))
+    return ids + [0] * (length - len(ids))
 
 
 def _tokens(tokenizer, q, docs):
@@ -93,9 +93,9 @@ def _shortlist(question, docs):
     return options
 
 
-WEIGHT = 0.60
-DEFAULT = 0.0
-STRICT = 2.05
+WEIGHT = 0.6
+DEFAULT = 0.35
+STRICT = 2.5
 
 
 @dataclass(frozen=True, slots=True)
