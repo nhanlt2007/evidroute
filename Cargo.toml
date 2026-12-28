@@ -4,6 +4,7 @@ version = "1.7.0"
 edition = "2021"
 description = "Local evidence geometry, agent monitoring and budget-constrained routing"
 license = "MIT"
+repository = "https://github.com/nhanlt2007/evidroute"
 publish = false
 
 [lib]
